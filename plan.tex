@@ -1,0 +1,298 @@
+\documentclass[10pt]{article}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{enumitem}
+\usepackage{tabularx}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+
+\setlist{nosep,leftmargin=*}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\titleformat{\section}{\normalsize\bfseries}{}{0pt}{}
+\pagestyle{plain}
+
+\begin{document}
+
+\begin{center}
+{\large\bfseries 9.520 Project Plan}\\[3pt]
+Kailey Simons, Angela Yuan\\
+October 2026
+\end{center}
+\vspace{-5pt}
+
+\section*{Project Selection}
+
+\textbf{Which predictive objective matters downstream?}
+Models minimize prediction error but are used to rank, select, or allocate. Thus, improving prediction does not always improve decisions \cite{elmachtoub2022smart}.
+We use portfolio construction to explain which errors matter under different decision rules and when downstream-aware training helps or becomes sensitive to limited data.
+Prior work connects decision-focused learning (DFL) to ranking feasible solutions and studies portfolio ranking and integrated optimization \cite{mandi2022decision,zhang2022constructing,butler2023integrating,wang2026decision}.
+Our contribution is a controlled comparison across decision rules and finite-sample regimes.
+
+\section*{Main Research Questions}
+
+\begin{enumerate}
+\item When do predictive loss and decision quality favor different models as signal strength, training size, misspecification, and the decision rule vary?
+\item For top-$k$, do cutoff mistakes and local prediction errors explain regret better than average error?
+\item When does asset-level ranking suffice, and when does a magnitude-sensitive rule benefit from score calibration?
+\item When does downstream-aware training help or overfit? Plug-in theory gives advantages under specific assumptions \cite{elmachtoub2023estimate,hu2022fast}; we study finite-sample comparisons, not a direct replication of those theorems.
+\end{enumerate}
+
+\section*{Approach}
+Training losses act upstream on the scores; decision rules act downstream on the portfolio (pipeline below).
+Only the decision-focused loss runs the decision rule inside training.
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=0.4cm,
+  >=Stealth,
+  box/.style={draw,rounded corners=2pt,align=center,font=\footnotesize,inner sep=3pt}]
+\node[box] (x) {Features\\$x_t$};
+\node[box,right=of x] (f) {Neural net\\$f_\theta$};
+\node[box,right=of f] (mu) {Scores\\$\hat\mu$};
+\node[box,right=of mu] (rule) {Decision rule\\top-$k$ / MVO};
+\node[box,right=of rule] (w) {Portfolio\\$w$};
+\node[box,right=of w] (eval) {Evaluation: regret, MSE,\\rank corr., Sharpe, turnover};
+\draw[->] (x) -- (f);
+\draw[->] (f) -- (mu);
+\draw[->] (mu) -- (rule);
+\draw[->] (rule) -- (w);
+\draw[->] (w) -- (eval);
+\path (mu.south) ++(0,-1.45) coordinate (lc);
+\node[draw,rounded corners=2pt,inner sep=0pt,minimum height=1.15cm,
+  fit={(f.west|-lc) (rule.east|-lc)},
+  label={[align=center,font=\footnotesize]center:Training loss on realized $r_{t+1}$:\\MSE \;/\; ListMLE \;/\\SPO+ or QP regret}] (loss) {};
+\draw[->] (mu.south) -- (mu.south|-loss.north);
+\draw[<-] (f.south) -- node[left,font=\scriptsize] {gradient} (f.south|-loss.north);
+\draw[->,dashed] (rule.south) -- node[right,font=\scriptsize,align=left] {decision-focused\\only} (rule.south|-loss.north);
+\end{tikzpicture}
+\end{center}
+
+1. \textbf{Downstream: decision rules.}
+Core rules are equal-weight top-$k$ with fixed tie-breaking, and mean--variance optimization (MVO):
+\[
+w^*(\hat\mu)\in\arg\max_{w\in\mathcal W}
+\{\hat\mu^\top w-\lambda w^\top\Sigma w\},
+\qquad
+\mathcal W=\{w\geq0:\mathbf1^\top w=1\}.
+\]
+Long--short deciles are optional and, if run, are paired with the long--short listwise loss of \cite{zhang2022constructing}; the transaction-cost hurdle rule is excluded from the core scope.\\
+\\
+2. \textbf{Upstream: training losses.}
+Compare MSE, a decision-focused loss, and a listwise ranking loss, using the same small neural network, features, splits, and comparable tuning budgets.
+All losses train on realized returns $r_{t+1}$; the true conditional mean $\mu(x_t)$ is used only for synthetic evaluation.
+\begin{itemize}[leftmargin=2em]
+\item \textit{Decision-focused.}
+For top-$k$, the decision-focused loss is SPO+ \cite{elmachtoub2022smart}, whose linear-objective oracle reduces to sorting.
+For MVO, whose quadratic risk term lies outside SPO+'s linear setting, it is the negative realized MVO utility of $w^*(\hat\mu)$, differentiated through a QP layer following \cite{butler2023integrating}; this is equivalent to training on realized regret, since the two differ by a term independent of $\hat\mu$.
+\item \textit{Ranking.}
+The ranking loss is top-$k$ ListMLE \cite{xia2008listwise,xia2009topk},
+$\ell(s,\pi)=-\sum_{t=1}^{k}\big[s_{\pi(t)}-\log\sum_{u=t}^{n}e^{s_{\pi(u)}}\big]$,
+where $\pi$ orders assets by realized return; truncation matches the rule's $k$ for top-$k$ and uses $k=n$ for MVO.
+\end{itemize}
+
+3. \textbf{Calibration.}
+Between scores and rules, a secondary MVO diagnostic rescales each method's scores by a factor $a$ chosen from a fixed grid to maximize validation realized utility; by P2 this tunes the decision-time risk aversion, while regret is always evaluated at the fixed $\lambda$.
+MVO results are reported both raw ($a=1$) and calibrated.
+
+To summarize, crossing the two core rules with the three losses gives six core configurations, with each MVO configuration reported raw and calibrated.
+Each decision-focused loss is evaluated only with the rule it was built for.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Rule} & \textbf{MSE} & \textbf{Ranking (ListMLE)} & \textbf{Decision-focused} \\
+\hline
+Top-$k$ & \checkmark & truncated at $k$ & SPO+ \\
+\hline
+MVO (raw and calibrated) & \checkmark & full list & QP regret \\
+\hline
+\end{tabular}
+\end{center}
+
+\section*{Synthetic data}
+Generate $r_{t+1}=\mu(x_t)+Bf_{t+1}+\epsilon_{t+1}$, where $x_t$ is available before the forecast and factor/idiosyncratic shocks have conditional mean zero.
+Define
+$\mathrm{SNR}=\mathbb E\|\mu(X)-\mathbb E\mu(X)\|^2/
+\mathbb E\|r-\mu(X)\|^2$.
+Its cross-sectional version is $\mathrm{SNR}_{\mathrm{cs}}=\mathbb E\|M\mu(X)\|^2/\mathbb E\|M(r-\mu(X))\|^2$, where $M=I-\tfrac1n\mathbf1\mathbf1^\top$ removes each month's cross-asset average.
+Calibrate monthly return scales and residual covariance from training-period portfolio data; anchor the SNR range to training-only prediction diagnostics and bracket weaker/stronger signals.
+Vary SNR and training size independently.
+Start with a representable conditional mean, then add one omitted-variable mechanism whose conditional mean is not representable by the restricted predictor.
+Use known residual covariance initially to isolate forecast effects.
+
+\section*{Evaluation}
+1. \textbf{Synthetic data: expected regret.}
+Synthetic expected regret is the true expected utility lost by acting on the predicted returns instead of the true ones: both portfolios are scored with the true $\mu(x)$, so it measures decision quality net of realized noise. Formally,
+\[
+R_d(x)=U_d(w_d^*(\mu(x));\mu(x))-U_d(w_d^*(\hat\mu(x));\mu(x))
+=U_d^{\mathrm{oracle}}-U_d^{\mathrm{model}},
+\]
+using the same rule and constraints for oracle and predicted decisions.
+Utility is expected return for top-$k$ and return minus the risk penalty for MVO.
+Because utilities differ across rules, also report normalized regret
+$\tilde R_d=(U_d^{\mathrm{oracle}}-U_d^{\mathrm{model}})/(U_d^{\mathrm{oracle}}-U_d^{\mathrm{base}})$, where the forecast-free baseline is equal weight over all assets for top-$k$ and minimum variance (MVO with constant $\hat\mu$) for MVO;
+$\tilde R_d=0$ matches the oracle, and $\tilde R_d\ge1$ is no better than ignoring the forecast.
+Regimes where the oracle's edge over the baseline is near zero are flagged.
+Report over independent seeds:
+\begin{itemize}[leftmargin=2em]
+\item \textit{Prediction:} MSE and rank correlation.
+\item \textit{Decision:} regret in monthly basis points within each rule, and normalized regret across rules and SNR levels; gap-weighted selection error is an exact regret decomposition, not an independent predictor.
+\item \textit{Overfitting:} train--test regret gaps.
+\end{itemize}
+
+2. \textbf{Real data: Fama--French portfolios.}
+\begin{itemize}[leftmargin=2em]
+\item \textit{Data:} monthly returns of the 25 Fama--French size--book-to-market portfolios \cite{french_data}, lagged portfolio/factor returns, and a one-month horizon. Record dates and data vintage.
+\item \textit{Splits:} chronological expanding-window splits; fit preprocessing, tuning, and covariance estimates without test data, holding covariance fixed within each test block.
+\item \textit{Metrics:} out-of-sample Sharpe and turnover, defined as $\tfrac12\|w_t-w_{t^-}\|_1$ using drifted pre-trade weights.
+\item \textit{Caveat:} true expected returns are unobserved: real-data results are not synthetic-regret validation. Any hindsight regret or assumed trading costs are labeled explicitly.
+\end{itemize}
+
+\section*{Implementation and plots}
+1. \textbf{Tooling.}
+Use PyTorch with pinned versions of PyEPO \cite{tang2022pyepo} for top-$k$ SPO+ and a differentiable convex-optimization layer (e.g., cvxpylayers) for MVO.
+
+2. \textbf{Verification.}
+Before sweeps, verify SPO+ values and subgradients for top-$k$, and QP-layer solutions and gradients for MVO against finite differences, on small instances.
+
+3. \textbf{Plots.}
+\begin{itemize}[leftmargin=2em]
+\item MSE versus regret;
+\item regret versus SNR/sample size;
+\item cutoff/local error versus regret;
+\item MVO scale sensitivity;
+\item real-data Sharpe/turnover.
+\end{itemize}
+
+4. \textbf{Equivalence testing.}
+Before final runs, specify rule-specific equivalence margins in monthly objective basis points, regimes, and seed counts.
+Ranking ``matches'' the decision-focused loss for the same rule only if the paired 90\% confidence interval lies within the equivalence margin.
+
+\section*{What to Prove}
+
+\begin{enumerate}
+\item[\textbf{P1.}] Fixed equal-weight top-$k$ and decile rules preserve portfolios under strictly increasing score transformations; magnitude-based weights or thresholds need not.
+\item[\textbf{P2.}] For fixed $\mathcal W,\Sigma$, scaling $\hat\mu$ by $a>0$ is equivalent to replacing $\lambda$ by $\lambda/a$. MVO is generally not scale-invariant, although constraints can leave allocations unchanged.
+\item[\textbf{P3.}] For true and predicted top-$k$ sets $S^*,\hat S$ with no true ties,
+$R_{\mathrm{top}\text{-}k}=\tfrac1k(
+\sum_{i\in S^*\setminus\hat S}\mu_i-
+\sum_{j\in\hat S\setminus S^*}\mu_j)$.
+Within-set order is irrelevant; selection mistakes matter through return gaps, not counts alone.
+\end{enumerate}
+These are explanatory properties, not claims of novel theory.
+
+\section*{Weekly Plans}
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{|p{2.1cm}|X|}
+\hline
+\textbf{Date} & \textbf{Milestone} \\
+\hline
+Oct 10--19 &
+Finalize splits, SNR calibration, covariance treatment, and model.
+Build generator, rules, MSE baseline, and expected regret.
+Verify top-$k$ SPO+ and the MVO QP layer on small instances by Oct 15. \\
+\hline
+Oct 20--29 &
+Add ranking and decision-focused objectives; run pilot SNR/sample-size sweeps.
+Complete P1--P3 sketches.
+Prespecify equivalence margins, regimes, and final seed counts. \\
+\hline
+\textbf{Oct 30} &
+\textbf{Checkpoint:} verified losses/rules, initial regret and MSE-versus-regret plots, proof sketches, confirmed scope. \\
+\hline
+Nov 2--13 &
+Complete core synthetic sweeps, one misspecification experiment, cutoff analysis, train--test gaps, and MVO scale diagnostics; office hours. \\
+\hline
+Nov 14--25 &
+Chronological Fama--French evaluation; robustness to $k$, risk aversion, and covariance estimation.
+Add deciles with the long--short ranking loss only if core results are complete. \\
+\hline
+Nov 26--30 & Final figures, limitations, and slides. \\
+\hline
+\textbf{Dec 1--4} & \textbf{Presentation.} \\
+\hline
+Dec 5--10 & Paper, figures, repository, reproducible Colab notebook. \\
+\hline
+\textbf{Dec 11} & \textbf{Final paper and code.} \\
+\hline
+\end{tabularx}
+\end{center}
+
+\textbf{Scope and fallback.}
+Top-$k$ versus MVO is the primary study, compared through normalized regret and the ordering of losses within each rule.
+Reduce sweep grids and optional robustness checks before dropping a core rule.
+If the MVO QP layer is unstable or too slow for the full sweep grid, run MVO on a reduced set of regimes rather than dropping it.
+Prioritize a complete synthetic study over optional deciles or expanded real-data experiments.
+
+\begin{thebibliography}{99}
+\footnotesize
+\setlength{\itemsep}{2pt}
+\setlength{\parskip}{0pt}
+
+\bibitem{elmachtoub2022smart}
+A.~N. Elmachtoub and P.~Grigas.
+Smart ``predict, then optimize.''
+\textit{Management Science}, 2022.
+
+\bibitem{elmachtoub2023estimate}
+A.~N. Elmachtoub, H.~Lam, H.~Zhang, and Y.~Zhao.
+Estimate-then-optimize versus integrated-estimation-optimization:
+A stochastic dominance perspective.
+arXiv:2304.06833, 2023.
+
+\bibitem{hu2022fast}
+Y.~Hu, N.~Kallus, and X.~Mao.
+Fast rates for contextual linear optimization.
+\textit{Management Science}, 2022.
+
+\bibitem{mandi2022decision}
+J.~Mandi, V.~Bucarey, M.~Mulamba, and T.~Guns.
+Decision-focused learning: Through the lens of learning to rank.
+\textit{ICML}, 2022.
+
+\bibitem{wang2026decision}
+Wang and Hasuike.
+Decision-induced ranking explains prediction inflation and excessive turnover in SPO-based portfolio optimization.
+arXiv:2605.01176, 2026.
+
+\bibitem{butler2023integrating}
+A.~Butler and R.~H. Kwon.
+Integrating prediction in mean-variance portfolio optimization.
+\textit{Quantitative Finance}, 2023.
+
+\bibitem{zhang2022constructing}
+X.~Zhang, L.~Wu, and Z.~Chen.
+Constructing long-short stock portfolio with a new listwise learn-to-rank algorithm.
+\textit{Quantitative Finance}, 2022.
+
+\bibitem{xia2008listwise}
+F.~Xia, T.-Y.~Liu, J.~Wang, W.~Zhang, and H.~Li.
+Listwise approach to learning to rank: Theory and algorithm.
+\textit{ICML}, 2008.
+
+\bibitem{xia2009topk}
+F.~Xia, T.-Y.~Liu, and H.~Li.
+Statistical consistency of top-$k$ ranking.
+\textit{NeurIPS}, 2009.
+
+\bibitem{tang2022pyepo}
+B.~Tang and E.~B. Khalil.
+PyEPO: A PyTorch-based end-to-end predict-then-optimize library.
+arXiv:2206.14234, 2022.
+
+\bibitem{french_data}
+K.~R. French.
+Data library.
+Tuck School of Business, Dartmouth.
+
+\end{thebibliography}
+
+\end{document}
