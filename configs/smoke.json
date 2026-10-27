@@ -1,0 +1,8 @@
+{
+ "name": "smoke",
+ "seeds": "0",
+ "snr": [0.1],
+ "T": [60],
+ "rules": ["topk", "mvo"],
+ "losses": ["mse", "listmle", "dfl"]
+}

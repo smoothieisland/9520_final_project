@@ -2,3 +2,7 @@ __pycache__/
 .DS_Store
 # regenerate with: python src/make_synthetic.py --seeds 0-19 --rule linear
 data/synthetic/
+# throwaway sweeps and logs
+results/smoke/
+figures/smoke/
+results/*_log.txt
