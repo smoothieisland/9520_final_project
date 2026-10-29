@@ -104,7 +104,7 @@ def _new_scaler(scale_type):
     if scale_type == "robust":
         return RobustScaler(quantile_range=(25, 75))
     if scale_type.endswith("standard"):
-        return StandardScaler(copy=False)
+        return StandardScaler()  # theirs: copy=False, see scale_split
     return None
 
 
@@ -135,10 +135,13 @@ def scale_split(Xtr, ytr, Xv, yv, Xte, yte, scale_type="standard", merge=False, 
     Returns (Xtr, ytr, Xv, yv, Xte, yte), plus with merge=True
     (Xtr_val, ytr_val, Xte_merged, yte_merged, X_scaler, y_scaler, X_scaler_merged, y_scaler_merged).
 
-    As in theirs, StandardScaler(copy=False) scales in place. For scale_type="standard"
-    (no transform first) this overwrites the input arrays, so the merged scaler is fit on
-    already-scaled train+val, and the returned Xte/yte are the same arrays as Xte_merged/
-    yte_merged (scaled twice). Types with a transform first (e.g. logstandard) are unaffected.
+    Inputs are never modified. Theirs used StandardScaler(copy=False), which for
+    scale_type="standard" scales the inputs in place, so the merged scaler was fit on
+    already-scaled data and Xte/yte came back scaled twice; but only when the arrays are
+    writable, which depends on the pandas version (pandas 3 hands back read-only arrays and
+    sklearn then copies). Here every scaler works on copies, matching their pandas-3
+    behavior on any version. Types with a transform first (e.g. logstandard) were never
+    affected.
     """
     for name, arr in (("Xtr", Xtr), ("Xv", Xv), ("Xte", Xte), ("ytr", ytr), ("yv", yv), ("yte", yte)):
         if arr is None:

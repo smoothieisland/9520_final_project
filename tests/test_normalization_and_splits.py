@@ -106,12 +106,25 @@ def test_logstandard_scaling_as_in_vol_mlp_yaml():
     np.testing.assert_allclose(f["X_scaler_merged"].inverse_transform(f["Xte_merged"]), np.log(raw["Xte"]), rtol=1e-10)
 
 
-def test_standard_scaling_keeps_in_place_quirk():
-    # As in the original: StandardScaler(copy=False) without a transform first scales the
-    # inputs in place, so the returned test arrays are the merged (twice-scaled) ones.
+def test_standard_scaling_fits_train_and_train_val_separately():
+    # Inputs are not scaled in place (theirs did so under pandas < 3): test is scaled with
+    # the train fit, and the merged test with the train + val fit.
+    raw = folds(gen())[0]
     f = folds(gen(scale=True, scale_type="standard"))[0]
-    assert f["Xte"] is f["Xte_merged"]
-    np.testing.assert_allclose(f["Xtr_val"].mean(0), 0, atol=1e-12)
+    Xtr, Xtv = raw["Xtr"], np.concatenate([raw["Xtr"], raw["Xv"]])
+    np.testing.assert_allclose(f["Xte"], (raw["Xte"] - Xtr.mean(0)) / Xtr.std(0), rtol=1e-10, atol=1e-12)
+    np.testing.assert_allclose(f["Xte_merged"], (raw["Xte"] - Xtv.mean(0)) / Xtv.std(0), rtol=1e-10, atol=1e-12)
+    ytv = np.concatenate([raw["ytr"], raw["yv"]]).ravel()
+    np.testing.assert_allclose(f["yte_merged"], (raw["yte"].ravel() - ytv.mean()) / ytv.std(), rtol=1e-10, atol=1e-12)
+
+    # same result whether or not the input arrays are writable
+    X = [raw[k].copy() for k in ("Xtr", "ytr", "Xv", "yv", "Xte", "yte")]
+    frozen = [a.copy() for a in X]
+    for a in frozen:
+        a.flags.writeable = False
+    for a, b in zip(wf.scale_split(*X, merge=True)[:10], wf.scale_split(*frozen, merge=True)[:10]):
+        np.testing.assert_array_equal(a, b)
+    np.testing.assert_array_equal(X[4], raw["Xte"])   # input left unchanged
 
 
 def test_noise_stacks_one_copy_per_variance():
