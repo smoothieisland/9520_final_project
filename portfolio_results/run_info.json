@@ -1,0 +1,58 @@
+{
+ "git_commit": "a4d40af4b1642997a57e57a0845569d30afe66fa",
+ "run_date": "2026-10-30T19:00:19+00:00",
+ "k_rule": "k = round(n_t / 5), halves rounded up",
+ "costs_bps": [
+  0,
+  5,
+  10,
+  20
+ ],
+ "variance_floor": 1e-08,
+ "rows_at_floor": {
+  "ewma": {
+   "pred": 0,
+   "realized": 0
+  },
+  "har": {
+   "pred": 0,
+   "realized": 0
+  },
+  "ols": {
+   "pred": 0,
+   "realized": 0
+  },
+  "oracle": {
+   "pred": 0,
+   "realized": 0
+  },
+  "ridge": {
+   "pred": 0,
+   "realized": 0
+  },
+  "rolling_mean": {
+   "pred": 0,
+   "realized": 0
+  }
+ },
+ "test_days": 1157,
+ "test_period": [
+  "2020-05-21",
+  "2024-12-24"
+ ],
+ "stocks_per_day": {
+  "min": 375,
+  "median": 494.0,
+  "max": 501
+ },
+ "timing": "weights formed at the close of day t-1 from data through t-1; earn ret on day t",
+ "sharpe": "no risk-free rate",
+ "prediction_files": [
+  "ewma",
+  "har",
+  "ols",
+  "oracle",
+  "ridge",
+  "rolling_mean"
+ ]
+}
