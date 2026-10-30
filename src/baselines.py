@@ -14,8 +14,11 @@ in the row's standardized y space (val: y_scaler, test: y_scaler_merged), so
 NMSE = MSE / Var(y) is comparable to the neural nets. No-fit methods average lags in log
 variance space, then map into that y space. to_variance() undoes the scaling.
 
-Writes to data/processed/predictions/ (git-ignored: derived from licensed CRSP data):
+Writes per-row predictions to data/processed/predictions/ (git-ignored: y and the
+predictions are per stock and day, derived from licensed CRSP data):
   baseline_<method>.parquet      one row per (split, date, permno); columns COLUMNS
+and summaries, which hold no per-stock data and are committed, to volatility_predictions/:
+  baseline_metrics.csv           the printed table
   baseline_<method>.json         y scaler mean/std per split, plus the chosen lambda for ridge
   baseline_coefficients.csv      OLS and HAR coefficients, for the train and train+val fits
 """
@@ -32,7 +35,8 @@ import normalization_and_splits as nas
 import volatility
 
 DATA_PATH = volatility.OUT_DIR / "sp500_daily_clean.parquet"
-PRED_DIR = volatility.OUT_DIR / "predictions"
+PRED_DIR = volatility.OUT_DIR / "predictions"                 # per-row, git-ignored
+RESULTS_DIR = volatility.ROOT / "volatility_predictions"        # summaries, committed
 COLUMNS = ["date", "permno", "t", "split", "y", "pred", "method", "model", "optimizer", "loss", "seed"]
 
 EWMA_LAMBDA = 0.94
@@ -242,7 +246,7 @@ def load_split(data_path=DATA_PATH, wf_settings=nas.VOL_MLP):
     return parts, ids
 
 
-def write_predictions(name, preds, info, parts, ids, out_dir):
+def write_predictions(name, preds, info, parts, ids, out_dir, results_dir):
     _, model, optimizer, loss = METHODS[name]
     frames = []
     for s in ("val", "test"):
@@ -260,19 +264,20 @@ def write_predictions(name, preds, info, parts, ids, out_dir):
             "y_scaler": {s: {"mean": float(parts[s].y_scaler.mean_[0]), "std": float(parts[s].y_scaler.scale_[0]),
                              "fit_on": "train" if s == "val" else "train_val"} for s in ("val", "test")}}
     meta.update({k: v for k, v in info.items() if k != "coef"})
-    (out_dir / f"baseline_{name}.json").write_text(json.dumps(meta, indent=1))
+    (results_dir / f"baseline_{name}.json").write_text(json.dumps(meta, indent=1))
 
 
-def run(data_path=DATA_PATH, out_dir=PRED_DIR, wf_settings=nas.VOL_MLP):
+def run(data_path=DATA_PATH, out_dir=PRED_DIR, wf_settings=nas.VOL_MLP, results_dir=RESULTS_DIR):
     parts, ids = load_split(data_path, wf_settings)
-    out_dir = Path(out_dir)
+    out_dir, results_dir = Path(out_dir), Path(results_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    results_dir.mkdir(parents=True, exist_ok=True)
     print(f"rows: train {len(parts['train'].y):,}, val {len(parts['val'].y):,}, test {len(parts['test'].y):,}")
 
     results, coefs = [], []
     for name, (fn, *_) in METHODS.items():
         preds, info = fn(parts)
-        write_predictions(name, preds, info, parts, ids, out_dir)
+        write_predictions(name, preds, info, parts, ids, out_dir, results_dir)
         y_v, y_te = parts["val"].y, parts["test"].y
         results.append({"method": name, "val_nmse": nmse(preds["val"], y_v), "test_nmse": nmse(preds["test"], y_te),
                         "test_mse": mse(preds["test"], y_te),
@@ -285,8 +290,9 @@ def run(data_path=DATA_PATH, out_dir=PRED_DIR, wf_settings=nas.VOL_MLP):
         if name == "ridge" and info["lambda_at_grid_edge"]:
             print(f"warning: ridge lambda {info['lambda']:g} is at the edge of the grid")
 
-    pd.DataFrame(coefs).to_csv(out_dir / "baseline_coefficients.csv", index=False)
+    pd.DataFrame(coefs).to_csv(results_dir / "baseline_coefficients.csv", index=False)
     table = pd.DataFrame(results).set_index("method")
+    table.to_csv(results_dir / "baseline_metrics.csv")
 
     # checks on the real data
     oracle_row = table.loc["oracle"]
@@ -299,14 +305,16 @@ def run(data_path=DATA_PATH, out_dir=PRED_DIR, wf_settings=nas.VOL_MLP):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=Path, default=DATA_PATH, help="output of volatility.py")
-    ap.add_argument("--out", type=Path, default=PRED_DIR)
+    ap.add_argument("--out", type=Path, default=PRED_DIR, help="per-row predictions (git-ignored)")
+    ap.add_argument("--results", type=Path, default=RESULTS_DIR, help="summaries (committed)")
     args = ap.parse_args()
 
-    table = run(args.data, args.out)
+    table = run(args.data, args.out, results_dir=args.results)
     pd.set_option("display.float_format", lambda v: f"{v:.4f}")
     print("\ntest metrics in standardized log variance; NMSE = MSE / Var(y_test); rank corr = mean daily Spearman")
     print(table.to_string(na_rep=""))
-    print(f"\nwrote predictions, scalers and coefficients to {args.out}")
+    print(f"\nwrote per-row predictions to {args.out}")
+    print(f"wrote metrics, scalers and coefficients to {args.results}")
 
 
 if __name__ == "__main__":
