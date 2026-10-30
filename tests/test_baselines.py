@@ -89,7 +89,8 @@ def test_end_to_end_on_synthetic_panel(tmp_path):
     lags = 25
     settings = dict(target_col="var", lookback=0, step=80, ratio_train=3, ratio_val=1, ratio_test=1,
                     lags=lags, scale=True, annualize=True, scale_type="logstandard", clip=0.1)
-    table = bl.run(tmp_path / "clean.parquet", tmp_path / "pred", settings)
+    res = tmp_path / "results"
+    table = bl.run(tmp_path / "clean.parquet", tmp_path / "pred", settings, results_dir=res)
 
     assert set(table.index) == set(bl.METHODS)
     assert table.loc["oracle", "test_nmse"] == 0
@@ -103,7 +104,7 @@ def test_end_to_end_on_synthetic_panel(tmp_path):
         assert list(df.columns) == bl.COLUMNS
         assert set(df["split"]) == {"val", "test"} and (df["method"] == name).all()
         assert not df[["date", "permno", "t", "y", "pred"]].isna().any().any()
-        meta = json.loads((tmp_path / "pred" / f"baseline_{name}.json").read_text())
+        meta = json.loads((res / f"baseline_{name}.json").read_text())
 
         # ids line up: y is the standardized log variance of that stock on that day
         for s in ("val", "test"):
@@ -120,6 +121,10 @@ def test_end_to_end_on_synthetic_panel(tmp_path):
                 expected = np.array([logv[t - lags:t, p].mean() for t, p in zip(ti, pi)])
                 np.testing.assert_allclose(d["pred"], (expected - m) / sd, rtol=1e-9, atol=1e-9)
 
-    coefs = pd.read_csv(tmp_path / "pred" / "baseline_coefficients.csv")
+    # summaries only in the committed folder: no per-stock rows there
+    assert sorted(f.suffix for f in res.iterdir()) == [".csv", ".csv"] + [".json"] * len(bl.METHODS)
+    pd.testing.assert_frame_equal(pd.read_csv(res / "baseline_metrics.csv", index_col="method"), table,
+                                  check_dtype=False)
+    coefs = pd.read_csv(res / "baseline_coefficients.csv")
     assert set(coefs["method"]) == {"ols", "har"} and set(coefs["fit_on"]) == {"train", "train_val"}
     assert len(coefs[(coefs["method"] == "ols") & (coefs["fit_on"] == "train")]) == lags + 1
