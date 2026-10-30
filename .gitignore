@@ -7,3 +7,5 @@ data/raw/crsp/*
 !data/raw/crsp/SOURCES*.md
 # derived from licensed CRSP data: never commit
 data/processed/
+# daily portfolio series (per-day returns from CRSP data): keep on the cluster
+portfolio_results/daily/
