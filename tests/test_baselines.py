@@ -30,9 +30,10 @@ def test_ewma_weights():
 
 
 def test_har_features_on_hand_made_window():
-    window = np.arange(1.0, 101.0)[None, :]       # feature_0 = 1 (oldest) ... feature_99 = 100
-    np.testing.assert_array_equal(bl.har_features(window), [[100.0, 98.0, 89.5]])
-    # mean(96..100) = 98, mean(79..100) = 89.5
+    v = np.ones(100)
+    v[-1] = 4.0                                   # feature_99 (most recent day) has variance 4
+    # log of the average variance: last 1 -> 4, last 5 -> (4 + 4) / 5, last 22 -> (4 + 21) / 22
+    np.testing.assert_allclose(bl.har_features(np.log(v)[None, :]), [[np.log(4), np.log(1.6), np.log(25 / 22)]])
 
 
 def test_ols_lstsq_matches_normal_equations():
@@ -122,10 +123,32 @@ def test_end_to_end_on_synthetic_panel(tmp_path):
                 expected = np.array([logv[t - window:t, p].mean() for t, p in zip(ti, pi)])
                 np.testing.assert_allclose(d["pred"], (expected - m) / sd, rtol=1e-9, atol=1e-9)
 
+            if name == "har":
+                # the train fit's coefficients on log average variance over 1, 5, 22 days
+                # reproduce val and test (no refit by default)
+                c = pd.read_csv(res / "baseline_coefficients.csv").query("method == 'har'").set_index("term")["coef"]
+                v = wide.to_numpy()
+                ti, pi = wide.index.get_indexer(d["t"]), wide.columns.get_indexer(d["permno"])
+                feats = {w: np.array([np.log(v[t - w:t, p].mean()) for t, p in zip(ti, pi)]) for w in (1, 5, 22)}
+                log_pred = c["intercept"] + c["daily"] * feats[1] + c["weekly"] * feats[5] + c["monthly"] * feats[22]
+                np.testing.assert_allclose(d["pred"], (log_pred - m) / sd, rtol=1e-9, atol=1e-9)
+
+        # grid protocol: test is standardized with the train scalers and predicted from the train fit
+        assert meta["y_scaler"]["test"] == meta["y_scaler"]["val"] and meta["test_predicted_from"] == "train fit"
+
     # summaries only in the committed folder: no per-stock rows there
     assert sorted(f.suffix for f in res.iterdir()) == [".csv", ".csv"] + [".json"] * len(bl.METHODS)
     pd.testing.assert_frame_equal(pd.read_csv(res / "baseline_metrics.csv", index_col="method"), table,
                                   check_dtype=False)
     coefs = pd.read_csv(res / "baseline_coefficients.csv")
-    assert set(coefs["method"]) == {"ols", "har"} and set(coefs["fit_on"]) == {"train", "train_val"}
+    assert set(coefs["method"]) == {"ols", "har"} and set(coefs["fit_on"]) == {"train"}
     assert len(coefs[(coefs["method"] == "ols") & (coefs["fit_on"] == "train")]) == lags + 1
+
+    # paper protocol: refit on train+val, test in the train+val scalers
+    res2 = tmp_path / "results_refit"
+    refit = bl.run(tmp_path / "clean.parquet", tmp_path / "pred_refit", settings, results_dir=res2, refit=True)
+    assert set(pd.read_csv(res2 / "baseline_coefficients.csv")["fit_on"]) == {"train", "train_val"}
+    meta = json.loads((res2 / "baseline_ols.json").read_text())
+    assert meta["y_scaler"]["test"]["fit_on"] == "train_val" and meta["test_predicted_from"] == "train+val refit"
+    assert refit.loc["ols", "val_nmse"] == table.loc["ols", "val_nmse"]          # val uses the train fit either way
+    assert refit.loc["ols", "test_nmse"] != table.loc["ols", "test_nmse"]

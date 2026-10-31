@@ -5,14 +5,17 @@
 Data: the vol_mlp.yaml split from normalization_and_splits.py (100 lags, 3:1:1, clip 0.1,
 logstandard), with permno kept and each row's date = the date of its target day t.
 
-Protocol (the paper's): settings are chosen on val with models fit on train; then each
-model is refit on train+val with those settings and predicts test (Xte_merged).
+Protocol (the grid's, the default): models are fit on train only; settings (ridge lambda)
+are chosen on val; val and test are both predicted from the train fit, with every split
+standardized by the train scalers. This matches how the grid fits its baselines and
+networks (no refit). --refit gives the paper's protocol instead: refit on train+val with
+the chosen settings and predict test (Xte_merged, train+val scalers).
 
-Spaces. logstandard gives each lag column its own mean/sd and y its own scaler, and val
-rows use the train scalers while test rows use the train+val scalers. All predictions are
-in the row's standardized y space (val: y_scaler, test: y_scaler_merged), so
-NMSE = MSE / Var(y) is comparable to the neural nets. No-fit methods average lags in log
-variance space, then map into that y space. to_variance() undoes the scaling.
+Spaces. logstandard gives each lag column its own mean/sd and y its own scaler. All
+predictions are in the row's standardized y space (the scaler is saved per split in
+baseline_<method>.json), so NMSE = MSE / Var(y) is comparable to the neural nets. No-fit
+methods average lags in log variance space, then map into that y space. to_variance()
+undoes the scaling.
 
 Writes per-row predictions to data/processed/predictions/ (git-ignored: y and the
 predictions are per stock and day, derived from licensed CRSP data):
@@ -20,7 +23,7 @@ predictions are per stock and day, derived from licensed CRSP data):
 and summaries, which hold no per-stock data and are committed, to volatility_predictions/:
   baseline_metrics.csv           the printed table
   baseline_<method>.json         y scaler mean/std per split, plus the chosen lambda for ridge
-  baseline_coefficients.csv      OLS and HAR coefficients, for the train and train+val fits
+  baseline_coefficients.csv      OLS and HAR coefficients (train fit; with --refit also train+val)
 """
 
 import argparse
@@ -120,8 +123,8 @@ def ridge_from_gram(G, b, lam):
 
 # ---------------------------------------------------------------------------
 # Methods: each takes the parts {"train", "val", "train_val", "test"} and returns
-# ({"val": pred, "test": pred}, info). Val predictions come from train fits, test
-# predictions from train+val refits.
+# ({"val": pred, "test": pred}, info). Val predictions come from the "train" fit, test
+# predictions from the "train_val" fit, which is the train fit itself unless refit=True.
 # ---------------------------------------------------------------------------
 
 def rolling_mean(parts):
@@ -180,14 +183,15 @@ def ridge(parts, lambdas=RIDGE_LAMBDAS):
 
 
 def har_features(log_lags):
-    """(rows, lags) log variance, oldest -> newest -> (rows, 3): the last lag (daily) and the
-    means of the last 5 (weekly) and last 22 (monthly)."""
-    return np.column_stack([log_lags[:, -d:].mean(axis=1) for d in HAR_DAYS.values()])
+    """(rows, lags) log variance, oldest -> newest -> (rows, 3): the log of the average
+    variance over the last 1 (daily), 5 (weekly) and 22 (monthly) days, as in the grid."""
+    return np.column_stack([np.log(np.exp(log_lags[:, -d:]).mean(axis=1)) for d in HAR_DAYS.values()])
 
 
 def har(parts):
-    """HAR: OLS of log variance on daily, weekly and monthly log-variance averages, plus
-    intercept. Fit in log space so the coefficients are the usual HAR ones."""
+    """HAR (Corsi 2009, in logs): OLS of log variance on the log average variance over the
+    last 1, 5 and 22 days, plus intercept. Fit in log space so the coefficients are the
+    usual HAR ones."""
     k = max(HAR_DAYS.values())
     F = {s: har_features(to_log(p.X, p.X_scaler, last=k)) for s, p in parts.items()}
     coef = {fit: ols_lstsq(F[fit], z_to_log(parts[fit].y, parts[fit].y_scaler)) for fit in ("train", "train_val")}
@@ -236,19 +240,27 @@ def daily_rank_corr(pred, y, date):
 # Data and output
 # ---------------------------------------------------------------------------
 
-def load_split(data_path=DATA_PATH, wf_settings=nas.VOL_MLP):
-    """The fold's parts, and for val and test the row ids (date, permno, t)."""
+def load_split(data_path=DATA_PATH, wf_settings=nas.VOL_MLP, refit=False):
+    """The fold's parts, and for val and test the row ids (date, permno, t).
+
+    refit=False (the grid's protocol): "train_val" is the train part itself, so test is
+    predicted from the train fit, and test uses the train scalers (Xte, yte).
+    refit=True (the paper's): "train_val" and test use the train+val scalers."""
     gen = nas.WFCVGenerator(nas.WFConfig(**wf_settings), df_long=str(data_path), keep_id_col=True)
     if gen.folds_count != 1:
         raise ValueError(f"expected 1 fold (the paper's split), got {gen.folds_count}")
     folds = gen.folds()
-    (Xtr, ytr, Xv, yv, _, _, Xtv, ytv, Xte, yte, _, id_v, id_te,
+    (Xtr, ytr, Xv, yv, Xte, yte, Xtv, ytv, Xte_m, yte_m, _, id_v, id_te,
      _, w_v, w_te, X_sc, y_sc, X_sc_m, y_sc_m) = next(folds)
     folds.close()
     del gen, folds
 
-    parts = {"train": Part(Xtr, ytr, X_sc, y_sc), "val": Part(Xv, yv, X_sc, y_sc),
-             "train_val": Part(Xtv, ytv, X_sc_m, y_sc_m), "test": Part(Xte, yte, X_sc_m, y_sc_m)}
+    parts = {"train": Part(Xtr, ytr, X_sc, y_sc), "val": Part(Xv, yv, X_sc, y_sc)}
+    if refit:
+        parts["train_val"], parts["test"] = Part(Xtv, ytv, X_sc_m, y_sc_m), Part(Xte_m, yte_m, X_sc_m, y_sc_m)
+    else:
+        parts["train_val"], parts["test"] = parts["train"], Part(Xte, yte, X_sc, y_sc)
+        del Xtv, ytv, Xte_m, yte_m
 
     # each row's target day is t = b of its window (a, b); map it to a date
     path = Path(data_path) if Path(data_path).exists() else volatility.OUT_DIR / data_path
@@ -276,13 +288,15 @@ def write_predictions(name, preds, info, parts, ids, out_dir, results_dir):
 
     meta = {"method": name,
             "y_scaler": {s: {"mean": float(parts[s].y_scaler.mean_[0]), "std": float(parts[s].y_scaler.scale_[0]),
-                             "fit_on": "train" if s == "val" else "train_val"} for s in ("val", "test")}}
+                             "fit_on": "train" if parts[s].y_scaler is parts["train"].y_scaler else "train_val"}
+                         for s in ("val", "test")},
+            "test_predicted_from": "train fit" if parts["train_val"] is parts["train"] else "train+val refit"}
     meta.update({k: v for k, v in info.items() if k != "coef"})
     (results_dir / f"baseline_{name}.json").write_text(json.dumps(meta, indent=1))
 
 
-def run(data_path=DATA_PATH, out_dir=PRED_DIR, wf_settings=nas.VOL_MLP, results_dir=RESULTS_DIR):
-    parts, ids = load_split(data_path, wf_settings)
+def run(data_path=DATA_PATH, out_dir=PRED_DIR, wf_settings=nas.VOL_MLP, results_dir=RESULTS_DIR, refit=False):
+    parts, ids = load_split(data_path, wf_settings, refit)
     out_dir, results_dir = Path(out_dir), Path(results_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     results_dir.mkdir(parents=True, exist_ok=True)
@@ -300,6 +314,8 @@ def run(data_path=DATA_PATH, out_dir=PRED_DIR, wf_settings=nas.VOL_MLP, results_
         terms = (["intercept"] + [f"feature_{i}" for i in range(parts["val"].X.shape[1])] if name == "ols"
                  else ["intercept", *HAR_DAYS] if name == "har" else [])
         for fit, c in info.get("coef", {}).items():
+            if fit == "train_val" and not refit:
+                continue   # same as the train fit
             coefs += [{"method": name, "fit_on": fit, "term": term, "coef": float(v)} for term, v in zip(terms, c)]
         if name == "ridge" and info["lambda_at_grid_edge"]:
             print(f"warning: ridge lambda {info['lambda']:g} is at the edge of the grid")
@@ -321,9 +337,11 @@ def main():
     ap.add_argument("--data", type=Path, default=DATA_PATH, help="output of volatility.py")
     ap.add_argument("--out", type=Path, default=PRED_DIR, help="per-row predictions (git-ignored)")
     ap.add_argument("--results", type=Path, default=RESULTS_DIR, help="summaries (committed)")
+    ap.add_argument("--refit", action="store_true", help="paper's protocol: refit on train+val for test")
     args = ap.parse_args()
 
-    table = run(args.data, args.out, results_dir=args.results)
+    table = run(args.data, args.out, results_dir=args.results, refit=args.refit)
+    print(f"protocol: {'refit on train+val for test (paper)' if args.refit else 'train-only fit for val and test (grid)'}")
     pd.set_option("display.float_format", lambda v: f"{v:.4f}")
     print("\ntest metrics in standardized log variance; NMSE = MSE / Var(y_test); rank corr = mean daily Spearman")
     print(table.to_string(na_rep=""))
