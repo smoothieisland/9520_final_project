@@ -1,8 +1,10 @@
 numpy==1.26.4
 pandas==3.0.2
+pyarrow==23.0.1
 scipy==1.17.1
 torch==2.2.2
 matplotlib==3.10.3
+psycopg2-binary==2.9.13
 # test-only references for the MVO solver and its gradient
 cvxpy==1.7.5
 cvxpylayers==0.1.6

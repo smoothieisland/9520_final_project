@@ -8,10 +8,8 @@ All returned values are monthly simple returns in decimals (the files store perc
 indexed by a monthly pandas PeriodIndex.
 """
 
-import json
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 RAW_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
@@ -118,92 +116,3 @@ def crsp_vintage(path):
     first = Path(path).read_text().splitlines()[0]
     tag = [w for w in first.split() if len(w) == 6 and w.isdigit()]
     return tag[0] if tag else None
-
-
-# ---------------------------------------------------------------------------
-# Calibration of the synthetic noise model  r = mu + B f + eps
-# ---------------------------------------------------------------------------
-
-CALIBRATION_START = "1963-07"
-CALIBRATION_END = "1994-12"  # last month before the first real-data test block
-CALIBRATION_DIR = RAW_DIR.parent / "calibration"
-
-
-def calibrate(start=CALIBRATION_START, end=CALIBRATION_END):
-    """Estimate the noise model from FF25 excess returns over [start, end].
-
-    For each portfolio i, OLS of R^e_{i,t} = a_i + b_i' F_t + e_{i,t}. Then
-      m         = mean of R^e over all portfolios and months
-      B         = stacked slopes b_i                            (25 x 3)
-      Sigma_f   = sample covariance of F, divisor T-1           (3 x 3)
-      Sigma_eps = sample covariance of residuals, divisor T-1   (25 x 25)
-      Sigma     = B Sigma_f B' + Sigma_eps                      (25 x 25)
-      sigma     = sqrt(tr(M Sigma) / n), M = I - 11'/n
-    With a common divisor, Sigma equals the sample covariance of R^e exactly,
-    because OLS residuals are orthogonal to F and to the constant in-sample.
-    Intercepts a_i are returned for the record but not used by the generator.
-    """
-    d = load_fama_french(start=start, end=end)
-    R = d["excess"].to_numpy()   # T x n
-    F = d["factors"].to_numpy()  # T x 3
-    T, n = R.shape
-
-    X = np.column_stack([np.ones(T), F])          # T x 4
-    coef, *_ = np.linalg.lstsq(X, R, rcond=None)  # 4 x n
-    a, B = coef[0], coef[1:].T                    # (n,), (n x 3)
-    E = R - X @ coef                              # residuals, T x n
-
-    Sigma_f = np.cov(F, rowvar=False)
-    Sigma_eps = np.cov(E, rowvar=False)
-    Sigma = B @ Sigma_f @ B.T + Sigma_eps
-
-    M = np.eye(n) - np.ones((n, n)) / n
-    sigma = float(np.sqrt(np.trace(M @ Sigma) / n))
-
-    r2 = 1.0 - E.var(axis=0, ddof=1) / R.var(axis=0, ddof=1)
-    return {
-        "start": str(d["excess"].index[0]),
-        "end": str(d["excess"].index[-1]),
-        "n_months": T,
-        "portfolios": list(d["excess"].columns),
-        "factors": FACTOR_COLS,
-        "vintage": crsp_vintage(FF25_PATH),
-        "m": float(R.mean()),
-        "a": a,
-        "B": B,
-        "Sigma_f": Sigma_f,
-        "Sigma_eps": Sigma_eps,
-        "Sigma": Sigma,
-        "sigma": sigma,
-        "r2": r2,
-    }
-
-
-_ARRAY_KEYS = ("a", "B", "Sigma_f", "Sigma_eps", "Sigma", "r2")
-
-
-def calibration_path(start=CALIBRATION_START, end=CALIBRATION_END):
-    return CALIBRATION_DIR / f"ff25_{start.replace('-', '')}_{end.replace('-', '')}.json"
-
-
-def save_calibration(cal, path=None):
-    """Write a calibration to JSON (arrays as nested lists, full float precision)."""
-    path = Path(path) if path is not None else calibration_path(cal["start"], cal["end"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    out = {k: (np.asarray(v).tolist() if k in _ARRAY_KEYS else v) for k, v in cal.items()}
-    path.write_text(json.dumps(out, indent=1))
-    return path
-
-
-def load_calibration(path=None):
-    """Read a calibration written by save_calibration; arrays come back as numpy."""
-    path = Path(path) if path is not None else calibration_path()
-    cal = json.loads(Path(path).read_text())
-    for k in _ARRAY_KEYS:
-        cal[k] = np.array(cal[k])
-    return cal
-
-
-if __name__ == "__main__":
-    cal = calibrate()
-    print(f"wrote {save_calibration(cal)}")
