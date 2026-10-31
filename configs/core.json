@@ -1,0 +1,12 @@
+{
+ "name": "core",
+ "seeds": "0-4",
+ "h": [21, 5, 1],
+ "rules": ["bottomk", "minvar"],
+ "losses": ["trailing", "har", "ols", "mse", "listmle", "dfl"],
+ "train_frac": [1.0, 0.5, 0.25],
+ "k": [50],
+ "train_stride": 5,
+ "val_stride": 5,
+ "train_eval_stride": 5
+}

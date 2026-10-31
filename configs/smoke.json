@@ -1,8 +1,13 @@
 {
  "name": "smoke",
  "seeds": "0",
- "snr": [0.1],
- "T": [60],
- "rules": ["topk", "mvo"],
- "losses": ["mse", "listmle", "dfl"]
+ "h": [21],
+ "rules": ["bottomk", "minvar"],
+ "losses": ["trailing", "har", "ols", "mse", "listmle", "dfl"],
+ "train_frac": [0.25],
+ "k": [50],
+ "train_stride": 10,
+ "val_stride": 10,
+ "train_eval_stride": 20,
+ "fit": {"max_epochs": 2, "patience": 1, "grid": [{"lr": 0.001, "weight_decay": 1e-05}]}
 }

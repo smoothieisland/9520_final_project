@@ -1,0 +1,20 @@
+{
+ "name": "grid",
+ "seeds": "0-4",
+ "h": 1,
+ "rule": "bottomk",
+ "k": 100,
+ "models": ["linear", "mlp"],
+ "optimizers": ["sgd", "sgdm", "adamw", "muon"],
+ "losses": ["mse", "qlike", "pairwise", "dfl"],
+ "baselines": ["ols", "har", "trailing"],
+ "lr_grid": {"sgd": [0.0001, 0.0003, 0.001, 0.003, 0.01, 0.03, 0.1, 1, 10],
+             "sgdm": [0.0001, 0.0003, 0.001, 0.003, 0.01, 0.03, 0.1, 1, 10],
+             "adamw": [0.0001, 0.0003, 0.001, 0.003, 0.01, 0.03],
+             "muon": [0.0001, 0.0003, 0.001, 0.003, 0.01, 0.03, 0.1]},
+ "wd_grid": {"sgd": [0, 0.0001], "sgdm": [0, 0.0001], "adamw": [0, 0.01], "muon": [0, 0.01]},
+ "train_stride": 1,
+ "val_stride": 1,
+ "train_eval_stride": 5,
+ "fit": {"max_epochs": 50, "patience": 5, "batch_days": 32}
+}

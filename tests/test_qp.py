@@ -9,7 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import data  # noqa: E402
 import qp  # noqa: E402
 
-SIGMA = data.load_calibration()["Sigma"]
+# FF25 excess-return sample covariance, 1963-07 to 1994-12: a realistic 25-asset Sigma.
+SIGMA = np.cov(data.load_fama_french(end="1994-12")["excess"].to_numpy(), rowvar=False)
 N = 25
 LAM = 10.0
 
@@ -110,3 +111,52 @@ def test_gradient_matches_cvxpylayers():
         mu2 = mu.detach().clone().requires_grad_()
         (g,) = torch.autograd.grad((r * qp.solve(mu2.unsqueeze(0), SIGMA, LAM)[0]).sum(), mu2)
         assert (g - g_ref).abs().max() < 1e-3 * max(1.0, g.abs().max())
+
+
+# ---------------------------------------------------------------------------
+# Per-row scale and allowed sets (minimum variance with forecast volatilities)
+# ---------------------------------------------------------------------------
+
+def _corr():
+    d = np.sqrt(np.diag(SIGMA))
+    return torch.tensor(SIGMA / d[:, None] / d[None, :])
+
+
+def test_scale_matches_explicit_row_covariance():
+    R = _corr()
+    scale = torch.tensor(np.exp(0.4 * np.random.default_rng(10).standard_normal((4, N))))
+    mu = random_mu(4, seed=11)
+    w = qp.solve(mu, R, LAM, scale=scale)
+    for i in range(4):
+        S_i = scale[i, :, None] * R * scale[i, None, :]
+        torch.testing.assert_close(w[i], qp.solve(mu[i:i + 1], S_i, LAM)[0], atol=1e-10, rtol=0)
+
+
+def test_allowed_restricts_to_subproblem():
+    R = _corr()
+    rng = np.random.default_rng(12)
+    scale = torch.tensor(np.exp(0.4 * rng.standard_normal((3, N))))
+    allowed = torch.tensor(rng.random((3, N)) < 0.6)
+    scale_nan = scale.masked_fill(~allowed, float("nan"))  # ignored where not allowed
+    w = qp.solve(torch.zeros(3, N, dtype=torch.float64), R, 0.5, scale=scale_nan, allowed=allowed)
+    assert (w[~allowed] == 0).all() and torch.isfinite(w).all()
+    for i in range(3):
+        a = allowed[i]
+        sub = qp.solve(torch.zeros(1, int(a.sum()), dtype=torch.float64), R[a][:, a], 0.5,
+                       scale=scale[i:i + 1, a])
+        torch.testing.assert_close(w[i, a], sub[0], atol=1e-10, rtol=0)
+
+
+def test_gradient_in_scale_matches_finite_differences():
+    R = _corr()
+    scale = torch.tensor(np.exp(0.3 * np.random.default_rng(13).standard_normal((2, N))))
+    r = torch.tensor(np.random.default_rng(14).standard_normal((2, N)))
+    f = lambda s: (qp.solve(torch.zeros_like(s), R, 0.5, scale=s) * r).sum()  # noqa: E731
+    s = scale.clone().requires_grad_()
+    (g,) = torch.autograd.grad(f(s), s)
+    fd = torch.zeros_like(scale)
+    for idx in np.ndindex(*scale.shape):
+        e = torch.zeros_like(scale)
+        e[idx] = 1e-7
+        fd[idx] = (f(scale + e) - f(scale - e)) / 2e-7
+    torch.testing.assert_close(g, fd, atol=1e-5, rtol=1e-4)

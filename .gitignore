@@ -1,8 +1,18 @@
 __pycache__/
 .DS_Store
-# regenerate with: python src/make_synthetic.py --seeds 0-19 --rule linear
-data/synthetic/
 # throwaway sweeps and logs
 results/smoke/
 figures/smoke/
 results/*_log.txt
+# licensed CRSP data: never commit; only the provenance files are tracked
+data/raw/crsp/*
+!data/raw/crsp/SOURCES*.md
+# derived from licensed CRSP data: never commit
+data/processed/
+
+# per-stock test forecasts (derived from licensed CRSP data) and Slurm logs
+results/*/forecasts/
+logs/
+
+# upstream paper code (github.com/FedericoCortesi/finNN_code), cloned for reference
+finNN_code/
