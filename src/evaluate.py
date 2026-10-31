@@ -3,8 +3,8 @@
     python src/evaluate.py            # every *.parquet in data/processed/predictions/
 
 Inputs: per-row prediction files (columns of baselines.COLUMNS) and, for each, a scaler
-JSON with the same name in volatility_predictions/. Test rows are converted with
-y_scaler.test (fit on train+val): annualized log variance = z * std + mean, so
+JSON with the same name in volatility_predictions/. Each split is converted with its own
+y scaler (y_scaler.val, y_scaler.test): annualized log variance = z * std + mean, so
   realized volatility c     = exp(y_log / 2)
   forecast variance   v_hat = exp(yhat_log)       (uncalibrated forecasts)
 
@@ -15,7 +15,8 @@ on day t ("eligible stocks") is the stocks with a test row that day.
 
 Forecast metrics (standardized log variance):
   raw NMSE        = MSE(pred, y) / Var(y) on test
-  calibrated NMSE = 1 - R^2 on test of a + b * pred, with a, b from OLS of y on pred on val
+  calibrated NMSE = 1 - R^2 on test of a + b * pred, with a, b from OLS of y on pred on val,
+                    in log variance (val and test can have different standardizations)
   rank            = mean daily cross-sectional Spearman correlation of pred and y on test
 
 Rules, each test day, with regret in volatility units:
@@ -28,9 +29,11 @@ Normalized regret = mean_t regret / mean_t regret of equal weight on all eligibl
 
 Turnover_t = 0.5 sum |w_t - w_{t-}|, w_{t-} = the previous day's weights drifted by that
 day's returns and renormalized; stocks leaving the universe count as sold. The first test
-day (building from cash) has no turnover and is left out of the mean. Costs: turnover_t x
-bps on day t's return. Vol % = annualized std x 100; annual cost % = mean turnover x 10 bps
-x 252 x 100; Sharpe = annualized mean / annualized std, no risk-free rate.
+day is left out of the mean, but building it from cash (turnover 0.5) is charged, as in
+the grid's backtest. Costs: turnover_t x bps on day t's return. Vol % = annualized std of
+gross returns x 100; annual cost % = mean turnover x 10 bps x 252 x 100; Sharpe =
+annualized mean / annualized std, no risk-free rate; net Sharpe = annualized mean net
+return / the gross annualized std (the grid's definition).
 
 Writes to portfolio_results/:
   baseline_portfolio_metrics.csv   the summary table (aggregate only; committed)
@@ -68,14 +71,16 @@ COLUMNS = ["method", "rule", "raw_nmse", "calibrated_nmse", "calib_a", "calib_b"
 
 # Partner's grid (her table), for the acceptance check. Values as she reported them, so
 # the number of decimals sets the rounding tolerance.
+# tab:loss rows (NMSE there is calibrated) and the raw NMSE from her text. Her "Trailing" is
+# the most recent day's log variance, i.e. our persistence.
+_ROW = ("calibrated_nmse", "rank_corr", "normalized_regret", "turnover", "ann_vol_pct", "annual_cost_pct",
+        "sharpe", "net_sharpe_10bps")
 GRID = {
-    "ols": {"raw_nmse": "0.5758", "calibrated_nmse": "0.575", "rank_corr": "0.601", "normalized_regret": "0.379",
-            "turnover": "0.215", "ann_vol_pct": "12.58", "annual_cost_pct": "5.43", "sharpe": "1.14",
-            "net_sharpe_10bps": "0.70"},
-    "har": {"raw_nmse": "0.5923", "calibrated_nmse": "0.595", "rank_corr": "0.587", "normalized_regret": "0.391",
-            "turnover": "0.257", "net_sharpe_10bps": "0.64"},
-    "trailing": {"raw_nmse": "0.722", "rank_corr": "0.465", "normalized_regret": "0.500", "turnover": "0.611"},
+    "ols": {"raw_nmse": "0.5758", **dict(zip(_ROW, ("0.575", "0.601", "0.379", "0.215", "12.58", "5.43", "1.14", "0.70")))},
+    "har": {"raw_nmse": "0.5923", **dict(zip(_ROW, ("0.595", "0.587", "0.391", "0.257", "12.61", "6.48", "1.15", "0.64")))},
+    "trailing": dict(zip(_ROW, ("0.722", "0.465", "0.500", "0.611", "13.47", "15.39", "1.10", "-0.05"))),
 }
+FIRST_DAY_TURNOVER = 0.5   # building the first portfolio from cash: 0.5 * sum |w - 0|
 
 
 # ---------------------------------------------------------------------------
@@ -87,15 +92,19 @@ def load_returns(data_path=DATA_PATH):
 
 
 def load_predictions(pred_path, scaler_path, returns):
-    """(val, test) rows of a prediction file. Test rows also get v_hat (forecast variance),
+    """(val, test) rows of a prediction file, each with pred_log and y_log (annualized log
+    variance, from that split's y scaler). Test rows also get v_hat (forecast variance),
     c (realized volatility) and ret, and are sorted by (date, permno)."""
     df = pd.read_parquet(pred_path, columns=["date", "permno", "split", "y", "pred"])
-    val = df[df["split"] == "val"]
-    test = df[df["split"] == "test"].drop(columns="split")
-    sc = json.loads(Path(scaler_path).read_text())["y_scaler"]["test"]
-    yhat_log = test["pred"].to_numpy() * sc["std"] + sc["mean"]
-    y_log = test["y"].to_numpy() * sc["std"] + sc["mean"]
-    test = test.assign(v_hat=np.exp(yhat_log), c=np.exp(y_log / 2))
+    scalers = json.loads(Path(scaler_path).read_text())["y_scaler"]
+
+    def with_logs(split):
+        sc = scalers[split]
+        d = df[df["split"] == split].drop(columns="split")
+        return d.assign(pred_log=d["pred"] * sc["std"] + sc["mean"], y_log=d["y"] * sc["std"] + sc["mean"])
+
+    val, test = with_logs("val"), with_logs("test")
+    test = test.assign(v_hat=np.exp(test["pred_log"]), c=np.exp(test["y_log"] / 2))
 
     test = test.merge(returns, on=["date", "permno"], how="left", validate="one_to_one")
     if test["ret"].isna().any():
@@ -115,9 +124,11 @@ def calibration(pred, y):
 
 
 def forecast_metrics(val, test):
-    a, b = calibration(val["pred"], val["y"])
+    """Raw NMSE (the same in standardized and log space within a split), calibrated NMSE with
+    a, b fit on val in log variance, and rank correlation, all on test."""
+    a, b = calibration(val["pred_log"], val["y_log"])
     return {"raw_nmse": baselines.nmse(test["pred"].to_numpy(), test["y"].to_numpy()),
-            "calibrated_nmse": baselines.nmse(a + b * test["pred"].to_numpy(), test["y"].to_numpy()),
+            "calibrated_nmse": baselines.nmse(a + b * test["pred_log"].to_numpy(), test["y_log"].to_numpy()),
             "calib_a": a, "calib_b": b,
             "rank_corr": baselines.daily_rank_corr(test["pred"].to_numpy(), test["y"].to_numpy(), test["date"])}
 
@@ -183,9 +194,15 @@ def sharpe(r):
     return float(r.mean() / sd * np.sqrt(DAYS)) if sd > 0 else np.nan
 
 
+def net_sharpe(r, cost):
+    """Annualized mean of r - cost over the annualized std of r (gross), as in the grid."""
+    sd = r.std(ddof=1)
+    return float((r - cost).mean() / sd * np.sqrt(DAYS)) if sd > 0 else np.nan
+
+
 def summarize(daily):
     r = daily["ret"]
-    turnover = daily["turnover"].fillna(0.0)                 # first day: no turnover charged
+    turnover = daily["turnover"].fillna(FIRST_DAY_TURNOVER)  # first day: building from cash
     return {
         "normalized_regret": float(daily["regret"].mean() / daily["ew_regret"].mean()),
         "mean_regret": float(daily["regret"].mean()),
@@ -193,8 +210,8 @@ def summarize(daily):
         "ann_vol_pct": float(r.std(ddof=1) * np.sqrt(DAYS) * 100),
         "annual_cost_pct": float(daily["turnover"].mean() * COST_BPS / 1e4 * DAYS * 100),
         "sharpe": sharpe(r),
-        "net_sharpe_10bps": sharpe(r - COST_BPS / 1e4 * turnover),
-        "net_sharpe_20bps": sharpe(r - EXTRA_COST_BPS / 1e4 * turnover),
+        "net_sharpe_10bps": net_sharpe(r, COST_BPS / 1e4 * turnover),
+        "net_sharpe_20bps": net_sharpe(r, EXTRA_COST_BPS / 1e4 * turnover),
     }
 
 
@@ -235,11 +252,11 @@ def acceptance(table):
         lines.append(f"{title}: {verdict}")
         lines.extend(f"  {m:<18} ours {o:9.4f}   grid {h:9.4f}   {'ok' if ok else 'DIFFERS'}" for m, o, h, ok in res)
 
-    block("OLS vs grid OLS (acceptance)", "ols", "ols", required=True)
-    block("HAR vs grid HAR (informational)", "har", "har", required=False)
-    block("persistence vs grid Trailing", "persistence", "trailing", required=False)
-    block("mean_22 vs grid Trailing", "mean_22", "trailing", required=False)
-    report["ols_pass"] = all(v["match"] for v in report.get("ols_vs_ols", {"x": {"match": False}}).values())
+    block("OLS vs grid OLS", "ols", "ols", required=True)
+    block("HAR vs grid HAR", "har", "har", required=True)
+    block("persistence vs grid Trailing", "persistence", "trailing", required=True)
+    for key in ("ols_vs_ols", "har_vs_har", "persistence_vs_trailing"):
+        report[key.split("_vs_")[0] + "_pass"] = all(v["match"] for v in report.get(key, {"x": {"match": False}}).values())
     return lines, report
 
 
@@ -310,7 +327,9 @@ def run(pred_dir=PRED_DIR, scaler_dir=SCALER_DIR, data_path=DATA_PATH, out_dir=O
         "stocks_per_day": {"min": int(per_day.min()), "median": float(per_day.median()), "max": int(per_day.max())},
         "timing": "weights formed at the close of day t-1 from data through t-1; earn ret on day t",
         "sharpe": "no risk-free rate",
-        "turnover": "first test day (from cash) excluded from the mean and not charged",
+        "turnover": "first test day (from cash) excluded from the mean; its build (0.5) is charged",
+        "net_sharpe": "annualized mean net return / annualized std of gross returns",
+        "calibration": "a + b * pred fit on val in log variance (each split's own scaler)",
         "prediction_files": sorted(files),
         "acceptance_check": check,
     }

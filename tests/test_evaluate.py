@@ -121,8 +121,9 @@ def test_summary_numbers():
     assert np.isclose(s["ann_vol_pct"], r.std() * np.sqrt(252) * 100)
     assert np.isclose(s["sharpe"], r.mean() / r.std() * np.sqrt(252))
     for bps in (10, 20):
-        net = r - bps / 1e4 * pd.Series([0.0, 0.5, 0.0])
-        assert np.isclose(s[f"net_sharpe_{bps}bps"], net.mean() / net.std() * np.sqrt(252))
+        # first day: building from cash (0.5) is charged; divided by the gross std
+        net = r - bps / 1e4 * pd.Series([0.5, 0.5, 0.0])
+        assert np.isclose(s[f"net_sharpe_{bps}bps"], net.mean() / r.std() * np.sqrt(252))
 
 
 def test_compare_uses_reported_rounding():
@@ -135,16 +136,18 @@ def test_run_end_to_end(tmp_path):
     # prediction files in standardized log-variance space, as baselines.py writes them
     rng = np.random.default_rng(1)
     f = random_frame(days=12, n=120, oracle=True)
-    mean, std = -3.0, 0.7
-    y = (2 * np.log(f["c"]) - mean) / std                       # c = exp(y_log / 2)
+    scalers = {"val": {"mean": -3.2, "std": 0.9}, "test": {"mean": -3.0, "std": 0.7}}   # different on purpose
+    y_log = 2 * np.log(f["c"])                                  # c = exp(y_log / 2)
+    noise = rng.normal(0, 0.5, len(f))
     pred_dir, sc_dir = tmp_path / "pred", tmp_path / "scalers"
     pred_dir.mkdir()
     sc_dir.mkdir()
-    for name, pred in (("oracle", y), ("noisy", y + rng.normal(0, 0.5, len(y))), ("affine", 2 * y + 1)):
-        test = f[["date", "permno"]].assign(t=0, split="test", y=y, pred=pred, method=name)
-        val = test.assign(split="val")                          # calibration fits on these
-        pd.concat([test, val]).to_parquet(pred_dir / f"baseline_{name}.parquet", index=False)
-        (sc_dir / f"baseline_{name}.json").write_text(json.dumps({"y_scaler": {"test": {"mean": mean, "std": std}}}))
+    z = lambda v, split: (v - scalers[split]["mean"]) / scalers[split]["std"]   # noqa: E731
+    for name, pred_log in (("oracle", y_log), ("noisy", y_log + noise), ("affine", 0.5 * y_log - 1)):
+        parts = [f[["date", "permno"]].assign(t=0, split=s, y=z(y_log, s), pred=z(pred_log, s), method=name)
+                 for s in ("test", "val")]                     # val: same days, its own scaler
+        pd.concat(parts).to_parquet(pred_dir / f"baseline_{name}.parquet", index=False)
+        (sc_dir / f"baseline_{name}.json").write_text(json.dumps({"y_scaler": scalers}))
     f[["date", "permno", "ret"]].to_parquet(tmp_path / "clean.parquet", index=False)
 
     table, info, _ = ev.run(pred_dir, sc_dir, tmp_path / "clean.parquet", tmp_path / "out", k=K)
@@ -154,10 +157,12 @@ def test_run_end_to_end(tmp_path):
     assert np.allclose(t.loc["hindsight", "normalized_regret"], 0)
     assert np.allclose(t.loc["equal_weight", "normalized_regret"], 1)
     assert (t.loc["noisy", "normalized_regret"] > 0).all()
-    # calibration: the hindsight forecast needs none; an affine forecast is fully recovered
+    # calibration (in log variance): the hindsight forecast needs none; an affine forecast is
+    # fully recovered even though val and test are standardized differently
     h, a = t.loc[("hindsight", "topk")], t.loc[("affine", "topk")]
     assert np.isclose(h["calib_a"], 0, atol=1e-12) and np.isclose(h["calib_b"], 1) and h["raw_nmse"] == 0
-    assert a["raw_nmse"] > 1 and np.isclose(a["calibrated_nmse"], 0, atol=1e-12) and np.isclose(a["rank_corr"], 1)
+    assert a["raw_nmse"] > 0.1 and np.isclose(a["calibrated_nmse"], 0, atol=1e-12) and np.isclose(a["rank_corr"], 1)
+    assert np.isclose(a["calib_b"], 2) and np.isclose(a["calib_a"], 2)    # y_log = 2 + 2 * pred_log
     # top-k only depends on the order, so the affine forecast is as good as hindsight there
     assert np.isclose(t.loc[("affine", "topk"), "normalized_regret"], 0, atol=1e-12)
     assert info["test_days"] == 12 and info["test_rows"] == len(f) and info["k"] == K
