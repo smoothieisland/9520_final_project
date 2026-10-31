@@ -114,11 +114,12 @@ def test_end_to_end_on_synthetic_panel(tmp_path):
             np.testing.assert_allclose(bl.to_variance(d["y"], m, sd), raw, rtol=1e-9)
             assert (d["date"].to_numpy() == pd.bdate_range("2000-01-03", periods=400)[d["t"]]).all()
 
-            if name == "rolling_mean":
-                # mean of the log variance over the 25 days before t, mapped into y space
+            window = {"rolling_mean": lags, "mean_22": 22, "persistence": 1}.get(name)
+            if window:
+                # mean of the log variance over the `window` days before t, mapped into y space
                 logv = np.log(wide.to_numpy())
                 ti, pi = wide.index.get_indexer(d["t"]), wide.columns.get_indexer(d["permno"])
-                expected = np.array([logv[t - lags:t, p].mean() for t, p in zip(ti, pi)])
+                expected = np.array([logv[t - window:t, p].mean() for t, p in zip(ti, pi)])
                 np.testing.assert_allclose(d["pred"], (expected - m) / sd, rtol=1e-9, atol=1e-9)
 
     # summaries only in the committed folder: no per-stock rows there

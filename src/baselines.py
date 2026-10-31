@@ -130,6 +130,18 @@ def rolling_mean(parts):
             for s in ("val", "test")}, {}
 
 
+def persistence(parts):
+    """The most recent lag (feature_99), in log variance."""
+    return {s: log_to_z(to_log(parts[s].X, parts[s].X_scaler, last=1)[:, 0], parts[s].y_scaler)
+            for s in ("val", "test")}, {}
+
+
+def mean_22(parts):
+    """Mean of the last 22 lags (about one month), in log variance."""
+    return {s: log_to_z(to_log(parts[s].X, parts[s].X_scaler, last=22).mean(axis=1), parts[s].y_scaler)
+            for s in ("val", "test")}, {}
+
+
 def ewma_weights(n_lags, lam=EWMA_LAMBDA):
     """Weight lam^j on the lag j days before the most recent one, normalized to sum to 1.
     Columns run oldest -> newest, so the last column (j = 0) gets the most weight."""
@@ -187,6 +199,8 @@ def har(parts):
 # name -> (function, model, optimizer, loss), for the shared prediction columns
 METHODS = {
     "rolling_mean": (rolling_mean, "rolling_mean", "none", "none"),
+    "persistence": (persistence, "persistence", "none", "none"),
+    "mean_22": (mean_22, "rolling_mean_22", "none", "none"),
     "ewma": (ewma, "ewma", "none", "none"),
     "oracle": (oracle, "oracle", "none", "none"),
     "ols": (ols, "linear", "closed_form", "mse"),
