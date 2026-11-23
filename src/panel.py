@@ -257,7 +257,7 @@ class PaperData(VolData):
         return np.nan_to_num(x, nan=0.0, posinf=0.0, neginf=0.0)
 
 
-PIPELINES = ("ours", "paper")
+PIPELINES = ("ours", "paper", "test2025")
 _CACHE = {}
 
 
@@ -268,6 +268,9 @@ def get(h, pipeline="ours", **kw):
     `python src/panel.py --build-paper`)."""
     if pipeline not in PIPELINES:
         raise ValueError(f"pipeline must be one of {PIPELINES}, got {pipeline!r}")
+    if pipeline == "test2025":
+        import panel_2025
+        return panel_2025.get(h)
     if pipeline == "paper" and h != 1:
         raise ValueError("the paper's pipeline forecasts one day ahead only (h = 1)")
     key = (h, pipeline)
