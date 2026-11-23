@@ -1,0 +1,54 @@
+{
+ "name": "test2025_small",
+ "pipeline": "test2025",
+ "h": 1,
+ "rule": "bottomk",
+ "k": 100,
+ "train_stride": 1,
+ "val_stride": 1,
+ "train_eval_stride": 5,
+ "seeds": "0-2",
+ "models": [
+  "linear",
+  "mlp"
+ ],
+ "optimizers": [
+  "adamw"
+ ],
+ "losses": [
+  "mse",
+  "qlike",
+  "pairwise",
+  "dfl"
+ ],
+ "baselines": [
+  "ols",
+  "har",
+  "trailing",
+  "roll22",
+  "roll100",
+  "ewma",
+  "ridge"
+ ],
+ "lr_grid": {
+  "adamw": [
+   0.0001,
+   0.0003,
+   0.001,
+   0.003,
+   0.01,
+   0.03
+  ]
+ },
+ "wd_grid": {
+  "adamw": [
+   0,
+   0.01
+  ]
+ },
+ "fit": {
+  "max_epochs": 50,
+  "patience": 5,
+  "batch_days": 32
+ }
+}
