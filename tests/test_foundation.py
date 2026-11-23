@@ -72,7 +72,7 @@ def test_chunking_and_checkpointing_change_nothing(monkeypatch):
         m = Last(P)
         losses.mse(m(x), y).backward()
         with torch.no_grad():
-            grads.append((m(x).numpy(), m.net.weight.grad.numpy().copy()))
+            grads.append((m(x).numpy(), m.net.weight.grad.cpu().numpy().copy()))
     np.testing.assert_allclose(grads[0][0], grads[1][0])
     np.testing.assert_allclose(grads[0][1], grads[1][1], rtol=1e-5)
 
@@ -149,9 +149,9 @@ def test_chronos_code_trains_and_ignores_a_shift(monkeypatch):
     monkeypatch.setattr(foundation.ChronosBoltSmall, "load", lambda self: net)
     m = foundation.ChronosBoltSmall(P)
     x, lv, _ = panel_day()
-    v = torch.tensor(lv[0], dtype=torch.float32)
+    v = torch.tensor(lv[0], dtype=torch.float32, device=foundation.device())
     with torch.no_grad():                          # per-series scaling: adding 10 to a series adds 10 to its forecast
-        np.testing.assert_allclose(m.forecast(v + 10).numpy(), m.forecast(v).numpy() + 10, atol=1e-3)
+        np.testing.assert_allclose(m.forecast(v + 10).cpu().numpy(), m.forecast(v).cpu().numpy() + 10, atol=1e-3)
     _check_trains(m)
 
 
