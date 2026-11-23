@@ -10,7 +10,7 @@ log variance of the next h days.
 
 import numpy as np
 
-BASELINES = ("trailing", "har", "ols")
+BASELINES = ("trailing", "har", "ols", "roll22", "roll100", "ewma", "ridge")  # last four: baselines_2025.py
 HAR_WINDOWS = (1, 5, 22)
 CHUNK = 64
 
@@ -51,4 +51,7 @@ def fit(name, data, train_days):
         return _predictor(_har_features, _fit_pooled(_har_features, data, train_days))
     if name == "ols":
         return _predictor(_ols_features, _fit_pooled(_ols_features, data, train_days))
+    if name in BASELINES:
+        import baselines_2025
+        return baselines_2025.fit(name, data, train_days)
     raise ValueError(f"unknown baseline {name!r}")
