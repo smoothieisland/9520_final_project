@@ -1,0 +1,39 @@
+{
+ "name": "test2025_zeroshot",
+ "pipeline": "test2025",
+ "h": 1,
+ "rule": "bottomk",
+ "k": 100,
+ "train_stride": 1000,
+ "val_stride": 1,
+ "train_eval_stride": 50,
+ "seeds": "0",
+ "models": [
+  "chronos_bolt_small",
+  "ttm_r2.1",
+  "timesfm_1.0",
+  "chronos_bolt_small_raw"
+ ],
+ "optimizers": [
+  "adamw"
+ ],
+ "losses": [
+  "mse"
+ ],
+ "baselines": [],
+ "lr_grid": {
+  "adamw": [
+   0
+  ]
+ },
+ "wd_grid": {
+  "adamw": [
+   0
+  ]
+ },
+ "fit": {
+  "max_epochs": 1,
+  "patience": 1,
+  "batch_days": 1
+ }
+}
