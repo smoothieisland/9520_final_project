@@ -10,5 +10,7 @@ torch==2.6.0
 transformers==4.48.3
 accelerate==1.3.0
 einops
+# imported by granite-tsfm
+datasets==3.2.0
 # then, without their own (conflicting) pins:
 #   pip install --no-deps chronos-forecasting==2.3.2 granite-tsfm==0.3.1 timesfm==1.3.0
