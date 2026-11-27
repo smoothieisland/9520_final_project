@@ -12,6 +12,7 @@ data/processed/
 
 # per-stock test forecasts (derived from licensed CRSP data) and Slurm logs
 results/*/forecasts/
+results/*/weights/
 logs/
 
 # upstream paper code (github.com/FedericoCortesi/finNN_code), cloned for reference
