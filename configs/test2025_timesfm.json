@@ -7,12 +7,14 @@
  "train_stride": 1,
  "val_stride": 1,
  "train_eval_stride": 50,
- "seeds": "0",
+ "seeds": "0-2",
  "models": [
   "timesfm_1.0"
  ],
  "losses": [
   "mse",
+  "qlike",
+  "pairwise",
   "dfl"
  ],
  "optimizers": [
