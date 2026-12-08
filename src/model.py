@@ -126,4 +126,7 @@ MODELS = {"mlp": SharedMLP, "linear": SharedLinear, "cnn": SharedCNN, "lstm": Sh
 
 
 def make_model(name, p, out_scale=1.0, out_shift=0.0):
+    if name not in MODELS:  # pretrained models; imported only when asked for
+        import foundation
+        return foundation.MODELS[name](p, out_scale=out_scale, out_shift=out_shift)
     return MODELS[name](p, out_scale=out_scale, out_shift=out_shift)

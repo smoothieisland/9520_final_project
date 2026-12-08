@@ -1,5 +1,7 @@
 __pycache__/
 .DS_Store
+# synthetic data from the early top-k experiment (kailey-branch); not tracked
+data/synthetic/
 # throwaway sweeps and logs
 results/smoke/
 figures/smoke/
@@ -9,9 +11,12 @@ data/raw/crsp/*
 !data/raw/crsp/SOURCES*.md
 # derived from licensed CRSP data: never commit
 data/processed/
+# daily portfolio series (per-day returns from CRSP data): keep on the cluster
+portfolio_results/**/daily/
 
 # per-stock test forecasts (derived from licensed CRSP data) and Slurm logs
 results/*/forecasts/
+results/*/weights/
 logs/
 
 # upstream paper code (github.com/FedericoCortesi/finNN_code), cloned for reference

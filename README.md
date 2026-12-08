@@ -22,6 +22,8 @@ src/volatility.py        daily Garman-Klass variance matrix, replicating Cortesi
 src/windows.py           the paper's splits, lag windows, and OLS benchmark (NMSE replication)
 src/panel.py             decision panel: 100-lag features, h-day targets, eligibility masks, correlations
 src/normalization_and_splits.py  the paper's walk-forward splits, clipping and scaling (Kailey's port)
+src/baselines_walkforward.py  closed-form and no-fit baselines on that split -> volatility_predictions/
+src/evaluate.py          portfolio evaluation of those forecasts (top-k, inverse variance) -> portfolio_results/
 src/data.py              Fama-French reader
 src/rules.py             decision rules: equal-weight bottom-k, long-only minimum variance
 src/qp.py                batched long-only QP solver, differentiable in the forecasts
@@ -36,6 +38,11 @@ src/run_sweep.py         resumable grid of runs from configs/*.json -> results/<
 src/plots.py             figures and summary tables -> figures/<name>/
 src/grid_sweep.py        main grid (model x optimizer x loss x seed): tune at seed 0, refit other seeds
 src/grid_analysis.py     main-grid tables, variance shares, disagreement, figures
+src/panel_2025.py        2025 test year: train to 2022, val 2023-24, test 2025 (filtered and unfiltered)
+src/baselines_2025.py    extra baselines: 22- and 100-day means, EWMA, ridge
+src/foundation.py        pretrained Chronos-Bolt Small, TTM r2.1, TimesFM 1.0 as score models
+src/table_2025.py        2025 tables with block-bootstrap intervals -> results/test2025_tables/
+src/save_finetuned.py    retrain the chosen fine-tuned runs and save their weights (cluster only)
 slurm/                   batch scripts (run sweeps on compute nodes, not the login node)
 src/threads.py           caps BLAS threads at the slice's 4 CPUs (import first)
 tests/                   checks for every module above
