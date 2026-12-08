@@ -1,0 +1,349 @@
+\documentclass[10pt]{article}
+\usepackage{amsmath,amssymb}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{enumitem}
+\usepackage{tabularx}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+
+\setlist{nosep,leftmargin=*}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\titlespacing*{\section}{0pt}{7pt}{3pt}
+\titleformat{\section}{\normalsize\bfseries}{}{0pt}{}
+\pagestyle{plain}
+
+\begin{document}
+
+\begin{center}
+{\large\bfseries 9.520 Project Plan (updated: volatility)}\\[3pt]
+Kailey Simons, Angela Yuan\\
+October 2026
+\end{center}
+\vspace{-5pt}
+
+\section*{Project Selection}
+
+\textbf{Which predictive objective matters downstream?}
+Models minimize prediction error but are used to rank, select, or allocate. Thus, improving prediction does not always improve decisions \cite{elmachtoub2022smart}.
+We use portfolio construction to explain which errors matter under different decision rules and when downstream-aware training helps or becomes sensitive to limited data.
+Prior work connects decision-focused learning (DFL) to ranking feasible solutions and studies portfolio ranking and integrated optimization \cite{mandi2022decision,zhang2022constructing,butler2023integrating,wang2026decision}.
+Our contribution is a controlled comparison across decision rules and training regimes.
+
+\textbf{Change of target: volatility instead of returns.}
+The original plan forecast next-month returns and selected the top-$k$ predicted returns.
+Return forecasts have near-zero out-of-sample $R^2$, so predicted rankings reshuffle from period to period and the portfolios turn over heavily; \cite{wang2026decision} report that SPO-based training on returns makes this worse.
+Volatility is persistent and far more predictable: on S\&P 500 stocks, a linear model on 100 lags of log Garman--Klass variance reaches a test NMSE of $0.575$ \cite{cortesi2026same}.
+We therefore forecast each stock's future volatility and act on it with two decisions: hold the $k$ \emph{lowest}-volatility stocks, or form a long-only minimum-variance portfolio.
+Low-volatility portfolios are a standard, economically meaningful strategy \cite{ang2006cross,clarke2006minimum}.
+The prediction setup (data, features, splits, scaling, OLS benchmark) replicates \cite{cortesi2026same}, so the decision study starts from a verified forecasting baseline.
+
+\section*{Main Research Questions}
+
+\begin{enumerate}
+\item When do predictive loss (NMSE on log variance) and decision quality favor different models as the forecast horizon, training size, and decision rule vary?
+\item For bottom-$k$, do cutoff mistakes and local prediction errors explain regret better than average error?
+\item When does cross-sectional ranking of volatilities suffice, and when does the magnitude-sensitive minimum-variance rule benefit from calibrating the dispersion of the forecasts?
+\item \textit{Turnover.} How much turnover does a volatility-based rule incur relative to a return-based one, and does decision-focused training preserve the stability of volatility rankings or inflate turnover as reported for returns \cite{wang2026decision}?
+\item When does downstream-aware training help or overfit? Plug-in theory gives advantages under specific assumptions \cite{elmachtoub2023estimate,hu2022fast}; we study finite-sample comparisons, not a direct replication of those theorems.
+\end{enumerate}
+
+\section*{Approach}
+Training losses act upstream on the forecasts; decision rules act downstream on the portfolio (pipeline below).
+Only the decision-focused loss runs the decision rule inside training.
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=0.4cm,
+  >=Stealth,
+  box/.style={draw,rounded corners=2pt,align=center,font=\footnotesize,inner sep=3pt}]
+\node[box] (x) {Features $x_{i,t}$:\\100 lags of $\log v$};
+\node[box,right=of x] (f) {Neural net\\$f_\theta$};
+\node[box,right=of f] (mu) {Forecasts\\$\hat\sigma_{i,t}$};
+\node[box,right=of mu] (rule) {Decision rule\\bottom-$k$ / min-var};
+\node[box,right=of rule] (w) {Portfolio\\$w_t$};
+\node[box,right=of w] (eval) {Evaluation: regret, NMSE,\\rank corr., realized vol, turnover};
+\draw[->] (x) -- (f);
+\draw[->] (f) -- (mu);
+\draw[->] (mu) -- (rule);
+\draw[->] (rule) -- (w);
+\draw[->] (w) -- (eval);
+\path (mu.south) ++(0,-1.45) coordinate (lc);
+\node[draw,rounded corners=2pt,inner sep=0pt,minimum height=1.15cm,
+  fit={(f.west|-lc) (rule.east|-lc)},
+  label={[align=center,font=\footnotesize]center:Training loss on realized $\bar v^{(h)}_{t}$:\\MSE (log var) \;/\; ListMLE \;/\\SPO+ or QP regret}] (loss) {};
+\draw[->] (mu.south) -- (mu.south|-loss.north);
+\draw[<-] (f.south) -- node[left,font=\scriptsize] {gradient} (f.south|-loss.north);
+\draw[->,dashed] (rule.south) -- node[right,font=\scriptsize,align=left] {decision-focused\\only} (rule.south|-loss.north);
+\end{tikzpicture}
+\end{center}
+
+0. \textbf{Target.}
+Let $v_{i,t}=252\,[\tfrac12\ln^2(H_{i,t}/L_{i,t})-(2\ln2-1)\ln^2(C_{i,t}/O_{i,t})]$ be stock $i$'s annualized Garman--Klass variance on day $t$ \cite{garman1980estimation}.
+For a horizon of $h$ trading days, the target is the average future variance $\bar v^{(h)}_{i,t}=\tfrac1h\sum_{s=1}^{h}v_{i,t+s}$ and the realized volatility $\sigma_{i,t}=(\bar v^{(h)}_{i,t})^{1/2}$.
+The network predicts $\hat s_{i,t}\approx\log\bar v^{(h)}_{i,t}$ (the paper's scaled log space), and $\hat\sigma_{i,t}=\exp(\hat s_{i,t}/2)$.
+$h=1$ is the paper's next-day target; the portfolio rebalances every $h$ days, so $h$ also sets the trading frequency.
+
+1. \textbf{Downstream: decision rules.}
+Both rules are long-only and fully invested, over the S\&P 500 members eligible at $t$.
+\begin{itemize}[leftmargin=2em]
+\item \textit{Bottom-$k$ (equal weight).} Hold $1/k$ in each of the $k$ stocks with the smallest $\hat\sigma$, with fixed tie-breaking.
+Its cost is the average realized volatility of the holdings, $C_k(w;\sigma)=\sigma^\top w$, which is linear in $w$ and minimized over
+$\mathcal W_k=\{w:0\le w_i\le 1/k,\ \mathbf1^\top w=1\}$ by sorting.
+\item \textit{Minimum variance.} With $\hat D=\mathrm{diag}(\hat\sigma)$ and a correlation matrix $R$,
+\[
+w^{\mathrm{mv}}(\hat\sigma)\in\arg\min_{w\in\mathcal W}\ w^\top\hat D R\hat D\,w,
+\qquad
+\mathcal W=\{w\ge0:\mathbf1^\top w=1\},
+\]
+with cost $C_{\mathrm{mv}}(w;\sigma)=w^\top DRDw$, the portfolio variance under the realized volatilities.
+$R$ is estimated from the trailing 252 days of returns, shrunk toward constant correlation \cite{ledoit2004honey}, and held fixed within each test block, so forecasts affect the rule only through the volatilities.
+Inverse-variance weighting is the special case $R=I$.
+\end{itemize}
+These replace equal-weight top-$k$ and MVO on returns. The transaction-cost hurdle rule and long--short deciles are dropped.\\
+\\
+2. \textbf{Upstream: training losses.}
+Compare MSE, a decision-focused loss, and a listwise ranking loss, using the same small neural network (shared across stocks), features, splits, and comparable tuning budgets.
+All losses train on realized $\bar v^{(h)}$.
+\begin{itemize}[leftmargin=2em]
+\item \textit{MSE.} MSE on standardized $\log\bar v^{(h)}$, i.e.\ the paper's objective \cite{cortesi2026same}.
+\item \textit{Decision-focused.}
+For bottom-$k$, SPO+ \cite{elmachtoub2022smart} in its minimization form with cost vector $c=\sigma$ and prediction $\hat c=\hat\sigma$:
+$\ell(\hat c,c)=\max_{w\in\mathcal W_k}\{(c-2\hat c)^\top w\}+2\hat c^\top w^*(c)-c^\top w^*(c)$, whose oracle is again sorting.
+For minimum variance, the forecast enters the quadratic term, outside SPO+'s linear setting, so the loss is the realized cost $C_{\mathrm{mv}}(w^{\mathrm{mv}}(\hat\sigma);\sigma)$, differentiated through a QP layer \cite{butler2023integrating}; this equals training on regret, since the two differ by a term independent of $\hat\sigma$.
+\item \textit{Ranking.}
+Top-$k$ ListMLE \cite{xia2008listwise,xia2009topk},
+$\ell(s,\pi)=-\sum_{t=1}^{k}\big[s_{\pi(t)}-\log\sum_{u=t}^{n}e^{s_{\pi(u)}}\big]$ with $s=-\hat s$,
+where $\pi$ orders stocks by \emph{ascending} realized volatility; truncation matches the rule's $k$ for bottom-$k$ and uses $k=n$ for minimum variance.
+\end{itemize}
+
+3. \textbf{Calibration.}
+Minimum variance is invariant to a common rescaling of $\hat\sigma$ (P2), so the old score-scale calibration has no effect.
+What matters is the dispersion of the forecasts: a secondary diagnostic replaces $\hat\sigma$ by $\hat\sigma^{\gamma}$, with $\gamma$ chosen from a fixed grid to minimize validation realized cost; $\gamma<1$ shrinks forecasts toward equal volatility.
+Minimum-variance results are reported both raw ($\gamma=1$) and calibrated. Bottom-$k$ is unaffected by $\gamma$ (P1).
+
+To summarize, crossing the two rules with the three losses gives six core configurations, with each minimum-variance configuration reported raw and calibrated.
+Each decision-focused loss is evaluated only with the rule it was built for.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{|l|c|c|c|}
+\hline
+\textbf{Rule} & \textbf{MSE (log variance)} & \textbf{Ranking (ListMLE)} & \textbf{Decision-focused} \\
+\hline
+Bottom-$k$ & \checkmark & truncated at $k$ & SPO+ \\
+\hline
+Min-variance (raw and calibrated) & \checkmark & full list & QP regret \\
+\hline
+\end{tabular}
+\end{center}
+Non-learned forecast baselines, run through both rules: trailing realized volatility (rank by the last $h$ days' $\bar v$) and HAR \cite{corsi2009simple}, along with the paper's OLS on 100 lags.
+
+\section*{Data}
+\begin{itemize}[leftmargin=2em]
+\item \textit{Source.} Daily CRSP records of S\&P 500 constituents while they are members \cite{crsp}, 2000--2024 as in \cite{cortesi2026same} (3.16M stock-days, about 500 members per day); 2025 is kept as an untouched holdout year. Membership is point-in-time, so there is no survivorship bias in the universe.
+\item \textit{Features and scaling.} Following \cite{cortesi2026same}: prices split-adjusted, NaNs filled, 100 lags of $v$, log then z-score with training statistics.
+\item \textit{Splits.} The paper's first walk-forward fold: train/validation/test of $3{:}1{:}1\times1257$ trading days (roughly 2000--2014 / 2015--2019 / 2020--2024). Preprocessing, tuning, $R$, and $\gamma$ use no test data. A rolling-fold robustness check follows if time allows.
+\item \textit{Clipping.} The paper drops samples whose lags \emph{or target} fall outside the pooled 0.1/99.9 training percentiles. This is fine for the NMSE replication, but in the decision study it would remove stocks from the universe based on future data. For decisions we winsorize features at the same thresholds instead and keep every eligible stock.
+\item \textit{Eligibility.} A stock is eligible at $t$ if it is a member at $t$ and has its 100 lags; a stock that leaves the index during the horizon is scored on the days it has.
+\end{itemize}
+
+\section*{Evaluation}
+1. \textbf{Hindsight regret.}
+True conditional variances are unobserved, so regret compares the model's decision with the oracle decision that knows the realized volatilities, both scored with the same realized $\sigma$:
+\[
+R_d=C_d\big(w_d(\hat\sigma);\sigma\big)-C_d\big(w_d(\sigma);\sigma\big)\ \ge 0 .
+\]
+The same rule, $R$, and constraints are used for the oracle and predicted decisions.
+Normalized regret $\tilde R_d=R_d/\big(C_d(w^{\mathrm{base}};\sigma)-C_d(w_d(\sigma);\sigma)\big)$ uses a forecast-free baseline: equal weight over all eligible stocks for bottom-$k$, and minimum variance with equal $\hat\sigma$ (so only $R$ matters) for minimum variance.
+$\tilde R_d=0$ matches the oracle, and $\tilde R_d\ge1$ is no better than ignoring the forecast.
+Because $\bar v$ is a noisy proxy for the true variance, hindsight regret includes proxy noise; we label it as such and do not read it as expected regret.
+
+2. \textbf{Metrics}, reported over independent training seeds:
+\begin{itemize}[leftmargin=2em]
+\item \textit{Prediction:} NMSE in the scaled log space (the paper's metric), QLIKE, which ranks forecasts consistently under noisy volatility proxies \cite{patton2011volatility}, and the daily cross-sectional Spearman correlation.
+\item \textit{Decision:} regret (annualized volatility points for bottom-$k$, portfolio variance for minimum variance) and normalized regret across rules and horizons; gap-weighted selection error at the cutoff (P3).
+\item \textit{Portfolio:} out-of-sample realized portfolio volatility from daily returns, return and Sharpe ratio, and turnover $\tfrac12\|w_t-w_{t^-}\|_1$ using drifted pre-trade weights. Any net-of-cost figures use an explicitly stated cost per unit of turnover.
+\item \textit{Turnover comparison:} the same universe, splits, and network trained with MSE on next-period \emph{returns} and run through equal-weight top-$k$, as a reference for how much the switch to volatility reduces turnover.
+\item \textit{Overfitting:} train--test regret gaps, and performance versus the number of training days.
+\end{itemize}
+
+3. \textbf{Regimes.} Horizon $h\in\{1,5,21\}$ (daily, weekly, monthly rebalancing; $h=21$ primary), $k\in\{25,50,100\}$ ($k=50$ primary), and training size (the most recent 25/50/100\% of the training block).
+
+\section*{Implementation and plots}
+1. \textbf{Tooling.}
+PyTorch. Data: \texttt{download\_crsp.py}, \texttt{volatility.py} (Garman--Klass matrix), \texttt{windows.py} (splits, lags, clipping, OLS benchmark).
+Adapt \texttt{rules.py} (bottom-$k$ = top-$k$ on $-\hat\sigma$; minimum variance), \texttt{losses.py} (SPO+ minimization form, ascending ListMLE, log-variance MSE), and \texttt{qp.py}, whose prediction now enters the quadratic term through $\hat D$; \texttt{model.py} takes 100 lag features.
+
+2. \textbf{Verification.}
+Reproduce the paper's OLS test NMSE ($0.5751$) before any model work.
+Before sweeps, check SPO+ values and subgradients for bottom-$k$, and the minimum-variance QP's solutions and gradients with respect to $\hat\sigma$ against cvxpy/cvxpylayers and finite differences, on small instances.
+
+3. \textbf{Plots.}
+\begin{itemize}[leftmargin=2em]
+\item NMSE versus regret, by loss and rule;
+\item regret versus horizon and training size;
+\item cutoff/local error versus regret;
+\item turnover versus regret (volatility rules by loss, plus the return-based reference);
+\item minimum-variance dispersion ($\gamma$) sensitivity.
+\end{itemize}
+
+4. \textbf{Equivalence testing.}
+Before final runs, specify rule-specific equivalence margins (annualized volatility points), regimes, and seed counts.
+Ranking ``matches'' the decision-focused loss for the same rule only if the paired 90\% confidence interval lies within the equivalence margin.
+
+\section*{What to Prove}
+
+\begin{enumerate}
+\item[\textbf{P1.}] Equal-weight bottom-$k$ preserves portfolios under strictly increasing transformations of $\hat\sigma$. So forecasting $\log v$, $v$, or $\sigma$ gives the same portfolio, and any common shift in log space, such as the Jensen bias of MSE on $\log v$, is irrelevant. A shift that differs across stocks changes ranks.
+\item[\textbf{P2.}] For fixed $R$ and $\mathcal W$, $w^{\mathrm{mv}}(a\hat\sigma)=w^{\mathrm{mv}}(\hat\sigma)$ for all $a>0$, but minimum variance is not invariant to general monotone transformations such as $\hat\sigma\mapsto\hat\sigma^{\gamma}$. Only relative magnitudes matter.
+\item[\textbf{P3.}] For true and predicted bottom-$k$ sets $S^*,\hat S$ with no true ties,
+$R_{\mathrm{bot}\text{-}k}=\tfrac1k(
+\sum_{j\in\hat S\setminus S^*}\sigma_j-
+\sum_{i\in S^*\setminus\hat S}\sigma_i)$.
+Within-set order is irrelevant; selection mistakes matter through volatility gaps, not counts alone.
+\item[\textbf{P4.}] Ignoring price drift, the turnover of equal-weight bottom-$k$ between rebalances is $|\hat S_t\setminus\hat S_{t-h}|/k$, so turnover is driven entirely by rank changes across the cutoff, the same stocks that drive P3.
+\end{enumerate}
+These are explanatory properties, not claims of novel theory.
+
+\section*{Weekly Plans}
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\textwidth}{|p{2.1cm}|X|}
+\hline
+\textbf{Date} & \textbf{Milestone} \\
+\hline
+Oct 10--19 &
+Original returns plan: rules, MVO QP layer, losses, metrics, and synthetic pilot (commit b404361). \\
+\hline
+Oct 20--29 &
+Pivot to volatility: CRSP daily S\&P 500 download, Garman--Klass variance matrix, the paper's splits and lag windows, OLS benchmark. \\
+\hline
+\textbf{Oct 30} &
+\textbf{Checkpoint:} updated plan, OLS replication against the paper, data pipeline tests, confirmed scope. \\
+\hline
+Oct 31--Nov 8 &
+$h$-day targets, decision-time eligibility and winsorizing; MLP with MSE (compare with the paper's MLP); trailing-volatility and HAR baselines.
+Adapt rules and losses to volatility; verify SPO+ and the minimum-variance QP gradients.
+Complete P1--P4 sketches; prespecify equivalence margins, regimes, and seeds. \\
+\hline
+Nov 9--20 &
+Core runs: three losses $\times$ two rules $\times$ $h\in\{1,5,21\}$ $\times$ training sizes; cutoff analysis, turnover, train--test gaps, $\gamma$ diagnostics; office hours. \\
+\hline
+Nov 21--25 &
+Robustness to $k$ and the correlation estimator; return-based turnover reference; 2025 holdout; rolling folds if time allows. \\
+\hline
+Nov 26--30 & Final figures, limitations, and slides. \\
+\hline
+\textbf{Dec 1--4} & \textbf{Presentation.} \\
+\hline
+Dec 5--10 & Paper, figures, repository, reproducible notebook (CRSP data not redistributed). \\
+\hline
+\textbf{Dec 11} & \textbf{Final paper and code.} \\
+\hline
+\end{tabularx}
+\end{center}
+
+\textbf{Scope and fallback.}
+Bottom-$k$ versus minimum variance on volatility forecasts is the primary study, compared through normalized regret, turnover, and the ordering of losses within each rule.
+Reduce the regime grid ($h=21$ only, $k=50$ only) and optional robustness checks before dropping a core rule.
+If the minimum-variance QP over about 500 stocks is too slow to train on every day, train on every fifth day or on random 100-stock subsets of the eligible universe, and evaluate on the full universe.
+A semi-synthetic study (log variance simulated from a HAR model fitted on training data, giving true expected regret and a controllable signal-to-noise ratio) is optional and runs only if the core study is complete.
+
+\begin{thebibliography}{99}
+\footnotesize
+\setlength{\itemsep}{2pt}
+\setlength{\parskip}{0pt}
+
+\bibitem{elmachtoub2022smart}
+A.~N. Elmachtoub and P.~Grigas.
+Smart ``predict, then optimize.''
+\textit{Management Science}, 2022.
+
+\bibitem{elmachtoub2023estimate}
+A.~N. Elmachtoub, H.~Lam, H.~Zhang, and Y.~Zhao.
+Estimate-then-optimize versus integrated-estimation-optimization:
+A stochastic dominance perspective.
+arXiv:2304.06833, 2023.
+
+\bibitem{hu2022fast}
+Y.~Hu, N.~Kallus, and X.~Mao.
+Fast rates for contextual linear optimization.
+\textit{Management Science}, 2022.
+
+\bibitem{mandi2022decision}
+J.~Mandi, V.~Bucarey, M.~Mulamba, and T.~Guns.
+Decision-focused learning: Through the lens of learning to rank.
+\textit{ICML}, 2022.
+
+\bibitem{wang2026decision}
+Wang and Hasuike.
+Decision-induced ranking explains prediction inflation and excessive turnover in SPO-based portfolio optimization.
+arXiv:2605.01176, 2026.
+
+\bibitem{butler2023integrating}
+A.~Butler and R.~H. Kwon.
+Integrating prediction in mean-variance portfolio optimization.
+\textit{Quantitative Finance}, 2023.
+
+\bibitem{zhang2022constructing}
+X.~Zhang, L.~Wu, and Z.~Chen.
+Constructing long-short stock portfolio with a new listwise learn-to-rank algorithm.
+\textit{Quantitative Finance}, 2022.
+
+\bibitem{xia2008listwise}
+F.~Xia, T.-Y.~Liu, J.~Wang, W.~Zhang, and H.~Li.
+Listwise approach to learning to rank: Theory and algorithm.
+\textit{ICML}, 2008.
+
+\bibitem{xia2009topk}
+F.~Xia, T.-Y.~Liu, and H.~Li.
+Statistical consistency of top-$k$ ranking.
+\textit{NeurIPS}, 2009.
+
+\bibitem{cortesi2026same}
+F.~V. Cortesi, G.~Iannone, G.~Crippa, T.~Poggio, and P.~Beneventano.
+Same error, different function: The optimizer as an implicit prior in financial time series.
+arXiv:2603.02620, 2026.
+
+\bibitem{garman1980estimation}
+M.~B. Garman and M.~J. Klass.
+On the estimation of security price volatilities from historical data.
+\textit{Journal of Business}, 1980.
+
+\bibitem{corsi2009simple}
+F.~Corsi.
+A simple approximate long-memory model of realized volatility.
+\textit{Journal of Financial Econometrics}, 2009.
+
+\bibitem{patton2011volatility}
+A.~J. Patton.
+Volatility forecast comparison using imperfect volatility proxies.
+\textit{Journal of Econometrics}, 2011.
+
+\bibitem{ang2006cross}
+A.~Ang, R.~J. Hodrick, Y.~Xing, and X.~Zhang.
+The cross-section of volatility and expected returns.
+\textit{Journal of Finance}, 2006.
+
+\bibitem{clarke2006minimum}
+R.~Clarke, H.~de Silva, and S.~Thorley.
+Minimum-variance portfolios in the U.S. equity market.
+\textit{Journal of Portfolio Management}, 2006.
+
+\bibitem{ledoit2004honey}
+O.~Ledoit and M.~Wolf.
+Honey, I shrunk the sample covariance matrix.
+\textit{Journal of Portfolio Management}, 2004.
+
+\bibitem{crsp}
+Center for Research in Security Prices (CRSP).
+CRSP U.S. Stock and Indexes databases, accessed via Wharton Research Data Services.
+
+\end{thebibliography}
+
+\end{document}

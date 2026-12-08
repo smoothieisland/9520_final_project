@@ -2,7 +2,7 @@
 
     python src/evaluate.py            # every *.parquet in data/processed/predictions/
 
-Inputs: per-row prediction files (columns of baselines.COLUMNS) and, for each, a scaler
+Inputs: per-row prediction files (columns of baselines_walkforward.COLUMNS) and, for each, a scaler
 JSON with the same name in volatility_predictions/. Each split is converted with its own
 y scaler (y_scaler.val, y_scaler.test): annualized log variance = z * std + mean, so
   realized volatility c     = exp(y_log / 2)
@@ -50,12 +50,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-import baselines
+import baselines_walkforward
 import volatility
 
-PRED_DIR = baselines.PRED_DIR
-SCALER_DIR = baselines.RESULTS_DIR
-DATA_PATH = baselines.DATA_PATH
+PRED_DIR = baselines_walkforward.PRED_DIR
+SCALER_DIR = baselines_walkforward.RESULTS_DIR
+DATA_PATH = baselines_walkforward.DATA_PATH
 OUT_DIR = volatility.ROOT / "portfolio_results"
 
 K = 100
@@ -127,10 +127,10 @@ def forecast_metrics(val, test):
     """Raw NMSE (the same in standardized and log space within a split), calibrated NMSE with
     a, b fit on val in log variance, and rank correlation, all on test."""
     a, b = calibration(val["pred_log"], val["y_log"])
-    return {"raw_nmse": baselines.nmse(test["pred"].to_numpy(), test["y"].to_numpy()),
-            "calibrated_nmse": baselines.nmse(a + b * test["pred_log"].to_numpy(), test["y_log"].to_numpy()),
+    return {"raw_nmse": baselines_walkforward.nmse(test["pred"].to_numpy(), test["y"].to_numpy()),
+            "calibrated_nmse": baselines_walkforward.nmse(a + b * test["pred_log"].to_numpy(), test["y_log"].to_numpy()),
             "calib_a": a, "calib_b": b,
-            "rank_corr": baselines.daily_rank_corr(test["pred"].to_numpy(), test["y"].to_numpy(), test["date"])}
+            "rank_corr": baselines_walkforward.daily_rank_corr(test["pred"].to_numpy(), test["y"].to_numpy(), test["date"])}
 
 
 # ---------------------------------------------------------------------------
