@@ -1,0 +1,41 @@
+{
+ "name": "test2025_chronos",
+ "pipeline": "test2025",
+ "h": 1,
+ "rule": "bottomk",
+ "k": 100,
+ "train_stride": 1,
+ "val_stride": 1,
+ "train_eval_stride": 50,
+ "seeds": "0-2",
+ "models": [
+  "chronos_bolt_small"
+ ],
+ "losses": [
+  "mse",
+  "qlike",
+  "pairwise",
+  "dfl"
+ ],
+ "optimizers": [
+  "adamw"
+ ],
+ "baselines": [],
+ "lr_grid": {
+  "adamw": [
+   1e-05,
+   3e-05,
+   0.0001
+  ]
+ },
+ "wd_grid": {
+  "adamw": [
+   0.01
+  ]
+ },
+ "fit": {
+  "max_epochs": 50,
+  "patience": 5,
+  "batch_days": 32
+ }
+}

@@ -133,7 +133,7 @@ def test_compare_uses_reported_rounding():
 
 
 def test_run_end_to_end(tmp_path):
-    # prediction files in standardized log-variance space, as baselines.py writes them
+    # prediction files in standardized log-variance space, as baselines_walkforward.py writes them
     rng = np.random.default_rng(1)
     f = random_frame(days=12, n=120, oracle=True)
     scalers = {"val": {"mean": -3.2, "std": 0.9}, "test": {"mean": -3.0, "std": 0.7}}   # different on purpose
