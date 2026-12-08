@@ -21,3 +21,5 @@ logs/
 
 # upstream paper code (github.com/FedericoCortesi/finNN_code), cloned for reference
 finNN_code/
+# per-row SHAP inputs (CRSP-derived lags with PERMNOs) and values; mean_abs_shap.json is committed
+results/shap/*.npz

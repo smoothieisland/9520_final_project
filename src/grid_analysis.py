@@ -504,7 +504,18 @@ def main():
             tuning_figure(learned, model, fig_dir / f"tuning_{model}")
 
     if not args.no_disagreement:
-        runs, names, rank = disagreement(final, base, res / "forecasts", cfg["k"])
+        cached = res / "disagreement.npz"
+        if not (res / "forecasts").is_dir() and cached.exists():
+            # the per-stock forecasts are derived from licensed CRSP data and are not committed;
+            # without them, reuse the pairwise matrices saved by the last full run
+            runs = pd.concat([final, base], ignore_index=True)
+            z = np.load(cached, allow_pickle=True)
+            label = lambda df: df.fillna("").astype(str).to_numpy()  # noqa: E731
+            assert (label(pd.DataFrame(z["runs"])) == label(runs[FACTORS + ["seed"]])).all(), \
+                "disagreement.npz does not match the runs in tune/seeds.jsonl; rerun with forecasts"
+            names, rank = z["names"], z["rank"]
+        else:
+            runs, names, rank = disagreement(final, base, res / "forecasts", cfg["k"])
         pt = pair_table(runs, names, rank)
         write_pairs_tex(pt, tab_dir / "pairs.tex")
         md += ["## Disagreement between runs that differ in one factor", "",

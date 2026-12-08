@@ -3,6 +3,9 @@ Figures 4 and A5 (bar plots of mean |SHAP| for the top 15 input positions, "Feat
 
     python src/shap_figures.py        # reads results/shap, writes figures/shap/*.png
 
+Needs only results/shap/{runs.jsonl, mean_abs_shap.json} (committed); the per-row
+results/shap/*.npz files, if present, refresh mean_abs_shap.json first.
+
   shap_bars.png      model (rows) x loss (columns), AdamW, median-validation seed
   shap_bars_mlp.png  MLP: loss (rows) x optimizer (columns), median-validation seed
   shap_profile.png   per model: cumulative share of mean |SHAP| within the last d days, and the
@@ -26,6 +29,7 @@ from scipy.stats import spearmanr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SHAP = ROOT / "results" / "shap"
+MEANS = SHAP / "mean_abs_shap.json"  # {per-row file name: mean |SHAP| per position (raw units)}
 FIG = ROOT / "figures" / "shap"
 P, TOP = 100, 15
 
@@ -41,12 +45,21 @@ GRID, INK = "#E4E3DF", "#52514E"
 
 
 def load():
-    """{(model, optimizer, loss, role): (run record, calibrated mean |SHAP| per position)}"""
+    """{(model, optimizer, loss, role): (run record, calibrated mean |SHAP| per position)}
+
+    The per-row SHAP files hold values for individual CRSP stock-days, so they are not committed.
+    Each run's mean |SHAP| per position is an aggregate; it is cached in MEANS (committed), and the
+    figures are rebuilt from that cache when the per-row files are absent."""
+    cache = json.loads(MEANS.read_text()) if MEANS.exists() else {}
     out = {}
     for line in (SHAP / "runs.jsonl").read_text().splitlines():
         r = json.loads(line)
-        phi = np.load(SHAP / r["file"])["shap"].astype(np.float64)
-        out[r["model"], r["optimizer"], r["loss"], r["role"]] = (r, r["cal_b"] * np.abs(phi).mean(0))
+        if (SHAP / r["file"]).exists():
+            phi = np.load(SHAP / r["file"])["shap"].astype(np.float64)
+            cache[r["file"]] = np.abs(phi).mean(0).tolist()
+        mean_abs = np.asarray(cache[r["file"]], dtype=np.float64)
+        out[r["model"], r["optimizer"], r["loss"], r["role"]] = (r, r["cal_b"] * mean_abs)
+    MEANS.write_text(json.dumps(cache, indent=0, sort_keys=True) + "\n")
     return out
 
 
