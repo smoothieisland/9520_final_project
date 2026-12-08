@@ -26,7 +26,8 @@ import rules
 import train
 
 LOSSES = ("mse", "qlike", "pairwise", "listmle", "dfl")
-FORECAST_KEY = ("seed", "h", "rule", "k", "loss", "model", "optimizer", "lr", "weight_decay")
+FORECAST_KEY = ("seed", "h", "rule", "k", "loss", "model", "optimizer", "lr", "weight_decay",
+                "turnover_lambda")
 COST_BPS = 10.0  # assumed one-way trading cost for net returns, labeled as such
 _R = {}
 
@@ -101,8 +102,9 @@ def affine_calibration(s_val, y_val, m_val):
 
 def run_one(cfg, **fit_kwargs):
     """cfg: seed, h, rule, loss, and optionally pipeline (panel.PIPELINES), k, train_frac, train_stride, val_stride,
-    train_eval_stride, shrink, select_by, cost_bps, model, optimizer, lr and weight_decay
-    (a single grid point), forecast_dir (save the test forecasts there as float32 .npy)."""
+    train_eval_stride, shrink, select_by, cost_bps, turnover_lambda, penalty_scale, model, optimizer, lr and weight_decay
+    (a single grid point), forecast_dir (save the test forecasts there as float32 .npy), impulse_dir
+    (save the trained model's impulse responses and weights there; impulse.py)."""
     t0 = time.time()
     data = panel.get(cfg["h"], cfg.get("pipeline", "ours"))
     frac = cfg.get("train_frac", 1.0)
@@ -118,6 +120,10 @@ def run_one(cfg, **fit_kwargs):
     else:
         if "select_by" in cfg:
             fit_kwargs["select_by"] = cfg["select_by"]
+        for k in ("turnover_lambda", "penalty_scale"):
+            if k in cfg:
+                fit_kwargs[k] = cfg[k]
+        fit_kwargs["cost_bps"] = cfg.get("cost_bps", COST_BPS)
         for k in ("model", "optimizer"):
             if k in cfg:
                 fit_kwargs[f"{k}_name" if k == "model" else k] = cfg[k]
@@ -139,12 +145,15 @@ def run_one(cfg, **fit_kwargs):
                test_nmse_cal=metrics.nmse(a + b * s_test, data.target(test_days), m_test),
                test_qlike_cal=metrics.qlike(a + b * s_test, data.target(test_days), m_test),
                val_nmse=metrics.nmse(s_val, data.target(val_days), data.mask[val_days]))
+    name = "_".join(f"{k}={cfg[k]}" for k in sorted(cfg) if k in FORECAST_KEY)
     if cfg.get("forecast_dir"):
         d = Path(cfg["forecast_dir"])
         d.mkdir(parents=True, exist_ok=True)
-        name = "_".join(f"{k}={cfg[k]}" for k in sorted(cfg) if k in FORECAST_KEY)
         np.save(d / f"{name}.npy", np.where(m_test, s_test, np.nan).astype(np.float32))
         out["forecast_file"] = f"{name}.npy"
+    if cfg.get("impulse_dir") and cfg["loss"] not in baselines.BASELINES:
+        import impulse  # impulse responses and weights of the trained model (impulse_refit.py)
+        out["impulse_file"] = impulse.save(model, data, test_days, cfg["impulse_dir"], name)
     train_eval = data.days("train", frac, cfg.get("train_eval_stride", 5))
     out.update(evaluate(rule["train"], data, predict(train_eval), train_eval, "train_",
                         backtest=False))

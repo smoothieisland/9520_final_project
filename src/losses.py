@@ -81,7 +81,7 @@ def listmle(s_hat, log_v, k=None, mask=None, temperature=1.0):
     tail = s.flip(-1).logcumsumexp(-1).flip(-1)  # log sum_{u >= t} exp(s_u)
     keep = m.gather(-1, order)  # eligible stocks come first
     if k is not None:
-        keep = keep & (torch.arange(s.shape[-1]) < k)
+        keep = keep & (torch.arange(s.shape[-1], device=s.device) < k)
     return torch.where(keep, tail - s, 0.0).sum(-1).mean()
 
 
@@ -125,6 +125,25 @@ def minvar_regret(s_hat, log_v, R, mask=None):
     # zero out NaN targets first: where() alone would still send 0 * NaN back to w
     x = w * torch.exp(torch.where(m, log_v, 0.0) / 2)
     return ((x @ R) * x).sum(-1).mean()
+
+
+def turnover_penalty(s_hat, mask=None, eps=1e-8):
+    """Mean squared day-over-day change in each stock's standardized cross-sectional position.
+
+    z_{i,t} = (s_{i,t} - mean_t) / std_t over the stocks eligible on day t, so a common
+    shift or rescaling of a day's forecasts, which leaves every bottom-k portfolio
+    unchanged, leaves the penalty unchanged too. Pairs are consecutive rows of s_hat (the
+    caller passes consecutive days) and stocks eligible on both days.
+    """
+    m = _mask(s_hat, mask)
+    w = m.to(s_hat.dtype)
+    n = w.sum(-1, keepdim=True).clamp_min(1)
+    mu = (s_hat * w).sum(-1, keepdim=True) / n
+    var = ((s_hat - mu) * w).pow(2).sum(-1, keepdim=True) / n
+    z = (s_hat - mu) / (var + eps).sqrt()
+    both = m[1:] & m[:-1]
+    d = torch.where(both, z[1:] - z[:-1], 0.0)
+    return d.pow(2).sum() / both.sum().clamp_min(1)
 
 
 def make_loss(name, rule, temperature=1.0):

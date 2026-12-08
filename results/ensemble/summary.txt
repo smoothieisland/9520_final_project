@@ -1,0 +1,69 @@
+Ensemble minus the mean of its members (mean over ensembles of a type, 95% t interval)
+seed (63 ensembles, K 4-5; NMSE below the best member in 16%):
+  nmse_cal -0.0011 ± 0.0002
+  rank_corr +0.0007 ± 0.0002
+  norm_regret -0.0007 ± 0.0002
+  turnover -0.0024 ± 0.0011
+  ann_vol -0.0000 ± 0.0000
+  sharpe -0.0030 ± 0.0027
+  net_sharpe +0.0018 ± 0.0027
+optimizer (80 ensembles, K 3-4; NMSE below the best member in 25%):
+  nmse_cal -0.0020 ± 0.0005
+  rank_corr +0.0008 ± 0.0002
+  norm_regret -0.0008 ± 0.0002
+  turnover -0.0021 ± 0.0005
+  ann_vol -0.0001 ± 0.0000
+  sharpe -0.0044 ± 0.0027
+  net_sharpe -0.0003 ± 0.0028
+loss (80 ensembles, K 3-4; NMSE below the best member in 55%):
+  nmse_cal -0.0065 ± 0.0005
+  rank_corr +0.0028 ± 0.0001
+  norm_regret -0.0027 ± 0.0002
+  turnover -0.0016 ± 0.0006
+  ann_vol -0.0001 ± 0.0000
+  sharpe -0.0061 ± 0.0029
+  net_sharpe -0.0035 ± 0.0030
+model (80 ensembles, K 3-4; NMSE below the best member in 52%):
+  nmse_cal -0.0029 ± 0.0005
+  rank_corr +0.0014 ± 0.0002
+  norm_regret -0.0015 ± 0.0002
+  turnover -0.0034 ± 0.0005
+  ann_vol -0.0000 ± 0.0000
+  sharpe -0.0055 ± 0.0031
+  net_sharpe +0.0012 ± 0.0028
+all_model (4 ensembles, K 75-80; NMSE below the best member in 25%):
+  nmse_cal -0.0074 ± 0.0029
+  rank_corr +0.0033 ± 0.0010
+  norm_regret -0.0033 ± 0.0009
+  turnover -0.0032 ± 0.0068
+  ann_vol -0.0002 ± 0.0001
+  sharpe -0.0025 ± 0.0176
+  net_sharpe +0.0033 ± 0.0065
+all (1 ensembles, K 313-313; NMSE below the best member in 0%):
+  nmse_cal -0.0083 ± nan
+  rank_corr +0.0038 ± nan
+  norm_regret -0.0038 ± nan
+  turnover -0.0035 ± nan
+  ann_vol -0.0002 ± nan
+  sharpe -0.0058 ± nan
+  net_sharpe +0.0004 ± nan
+
+Turnover: members -> ensemble, relative change, by type and model
+  seed      cnn   : 0.1666 -> 0.1655 (-0.7%); regret 0.3694 -> 0.3687
+  seed      linear: 0.1908 -> 0.1899 (-0.5%); regret 0.3732 -> 0.3730
+  seed      lstm  : 0.1724 -> 0.1721 (-0.2%); regret 0.3716 -> 0.3711
+  seed      mlp   : 0.1869 -> 0.1797 (-3.6%); regret 0.3710 -> 0.3697
+  optimizer cnn   : 0.1666 -> 0.1649 (-1.0%); regret 0.3694 -> 0.3682
+  optimizer linear: 0.1936 -> 0.1929 (-0.4%); regret 0.3738 -> 0.3737
+  optimizer lstm  : 0.1723 -> 0.1713 (-0.5%); regret 0.3716 -> 0.3707
+  optimizer mlp   : 0.1869 -> 0.1820 (-2.6%); regret 0.3710 -> 0.3700
+  loss      cnn   : 0.1666 -> 0.1662 (-0.3%); regret 0.3694 -> 0.3666
+  loss      linear: 0.1901 -> 0.1888 (-0.7%); regret 0.3730 -> 0.3701
+  loss      lstm  : 0.1721 -> 0.1723 (+0.0%); regret 0.3717 -> 0.3696
+  loss      mlp   : 0.1869 -> 0.1821 (-2.6%); regret 0.3710 -> 0.3679
+  all_model cnn   : 0.1666 -> 0.1656 (-0.6%); regret 0.3694 -> 0.3657
+  all_model linear: 0.1908 -> 0.1890 (-0.9%); regret 0.3732 -> 0.3699
+  all_model lstm  : 0.1723 -> 0.1718 (-0.3%); regret 0.3716 -> 0.3691
+  all_model mlp   : 0.1869 -> 0.1773 (-5.1%); regret 0.3710 -> 0.3673
+
+Regret at equal turnover, ensemble minus penalty curve (0 linear/MLP ensembles within the penalty curve's range; negative = ensemble selects better)

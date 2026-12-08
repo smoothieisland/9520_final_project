@@ -1,0 +1,36 @@
+{
+ "name": "turnover_penalty_smoke",
+ "reuse_from": "grid_paper_fixed",
+ "pipeline": "paper",
+ "seeds": "0",
+ "h": 1,
+ "rule": "bottomk",
+ "k": 100,
+ "models": [
+  "linear",
+  "mlp"
+ ],
+ "optimizers": [
+  "adamw"
+ ],
+ "losses": [
+  "mse",
+  "qlike",
+  "pairwise",
+  "dfl"
+ ],
+ "lambdas": [
+  10
+ ],
+ "train_stride": 1,
+ "val_stride": 1,
+ "train_eval_stride": 5,
+ "select_by": "val_net_sharpe",
+ "cost_bps": 10.0,
+ "fit": {
+  "max_epochs": 2,
+  "patience": 5,
+  "batch_days": 32,
+  "block_batches": true
+ }
+}

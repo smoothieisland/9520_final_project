@@ -48,6 +48,23 @@ def test_muon_splits_matrices_from_biases():
         optim.make_optimizer("lbfgs", model, 0.1)
 
 
+def test_muon_takes_conv_kernels_and_lstm_gates_as_matrices():
+    for name in ("cnn", "lstm"):
+        model = make_model(name, 100)
+        muon, adam = optim.make_optimizer("muon", model, 0.02).opts
+        on_muon = {id(p) for g in muon.param_groups for p in g["params"]}
+        for pname, p in model.named_parameters():
+            assert (id(p) in on_muon) == (p.ndim >= 2), pname
+    model = make_model("cnn", 100)
+    x = torch.randn(2, 3, 100)
+    opt = optim.make_optimizer("muon", model, 0.02)
+    before = model.conv[0].weight.detach().clone()
+    model(x).pow(2).mean().backward()
+    opt.step()
+    assert model.conv[0].weight.shape == before.shape
+    assert not torch.equal(model.conv[0].weight, before)
+
+
 def test_linear_model_is_affine_in_lags():
     m = make_model("linear", 5, out_scale=2.0, out_shift=-3.0).double()
     x = torch.randn(3, 4, 5, dtype=torch.float64)

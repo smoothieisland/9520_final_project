@@ -29,11 +29,11 @@ import pandas as pd  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 FACTORS = ["model", "optimizer", "loss"]
-MODELS = ["linear", "mlp"]
+MODELS = ["linear", "mlp", "cnn", "lstm"]
 OPTIMIZERS = ["sgd", "sgdm", "adamw", "muon"]
 LOSSES = ["mse", "qlike", "pairwise", "dfl"]
 BASELINES = ["ols", "har", "trailing"]
-LABEL = {"linear": "Linear", "mlp": "MLP", "sgd": "SGD", "sgdm": "SGD+mom.", "adamw": "AdamW",
+LABEL = {"linear": "Linear", "mlp": "MLP", "cnn": "CNN", "lstm": "LSTM", "sgd": "SGD", "sgdm": "SGD+mom.", "adamw": "AdamW",
          "muon": "Muon", "mse": "MSE", "qlike": "QLIKE", "pairwise": "Pairwise", "dfl": "SPO+",
          "ols": "OLS (closed form)", "har": "HAR", "trailing": "Trailing 22-day"}
 METRICS = {  # key -> (label, decimals)
@@ -306,8 +306,10 @@ def scatter_by_cell(final, base, x, y, xlabel, ylabel, path):
     """One panel per model: cell means (x, y) with seed standard deviations as crossbars."""
     g = final.groupby(FACTORS)[[x, y]]
     mean, sd = g.mean(), g.std()
-    fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.3), sharex=True, sharey=True, layout="constrained")
-    for ax, model in zip(axes, MODELS):
+    models = [m for m in MODELS if m in set(final["model"])]
+    fig, axes = plt.subplots(1, len(models), figsize=(3.6 * len(models), 3.3), sharex=True,
+                             sharey=True, layout="constrained", squeeze=False)
+    for ax, model in zip(axes[0], models):
         for (m, o, l), r in mean.iterrows():
             if m != model:
                 continue
@@ -325,7 +327,7 @@ def scatter_by_cell(final, base, x, y, xlabel, ylabel, path):
             ax.set_title("off scale: " + "; ".join(off), loc="right", fontsize=7, color=INK_2)
         ax.set_title(LABEL[model], loc="left", color=INK)
         ax.set_xlabel(xlabel)
-    axes[0].set_ylabel(ylabel)
+    axes[0, 0].set_ylabel(ylabel)
     loss_h, opt_h, base_h = _legend_handles()
     fig.legend(handles=loss_h + opt_h + base_h, loc="outside right center", fontsize=8)
     fig.savefig(path.with_suffix(".pdf"))
@@ -498,7 +500,8 @@ def main():
     scatter_by_cell(final, base, "test_turnover", "test_ann_vol", "Daily one-way turnover",
                     "Annualized portfolio volatility", fig_dir / "turnover_vs_vol")
     for model in MODELS:
-        tuning_figure(learned, model, fig_dir / f"tuning_{model}")
+        if model in set(learned["model"]):
+            tuning_figure(learned, model, fig_dir / f"tuning_{model}")
 
     if not args.no_disagreement:
         runs, names, rank = disagreement(final, base, res / "forecasts", cfg["k"])

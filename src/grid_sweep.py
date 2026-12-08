@@ -43,7 +43,7 @@ from run_sweep import RESULTS_DIR, parse_seeds
 
 CELL = ("model", "optimizer", "loss")
 MAX_FALLBACKS = 20
-TASK = ("seed", "model", "optimizer", "loss", "lr", "weight_decay")
+TASK = ("seed", "model", "optimizer", "loss", "lr", "weight_decay", "turnover_lambda")
 FIXED = ("pipeline", "h", "rule", "k", "train_stride", "val_stride", "train_eval_stride", "select_by", "cost_bps")
 
 
@@ -130,7 +130,16 @@ def _work(args):
         return {**run, "status": "error", "error": traceback.format_exc(limit=5)}
 
 
-def run_tasks(tasks, out, workers, fit_kwargs):
+def _pin_gpu(counter, devices):
+    """Pool initializer: give each worker one of the job's GPUs, round robin, before CUDA
+    starts in it (the parent never initializes CUDA, so forking is safe)."""
+    with counter.get_lock():
+        i = counter.value
+        counter.value += 1
+    os.environ["CUDA_VISIBLE_DEVICES"] = devices[i % len(devices)]
+
+
+def run_tasks(tasks, out, workers, fit_kwargs, gpus=False):
     done = {key(r) for r in read(out)}
     # longest first (pairwise loss, then the MLP) so the pool does not end on a straggler
     todo = sorted((t for t in tasks if key(t) not in done),
@@ -139,13 +148,19 @@ def run_tasks(tasks, out, workers, fit_kwargs):
     if not todo:
         return
     t0 = time.time()
-    with mp.Pool(workers, maxtasksperchild=20) as pool, out.open("a") as f:
+    pool_kw = {"maxtasksperchild": 20}
+    if gpus:  # workers stay alive so the round robin keeps one worker set per GPU
+        devices = os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")
+        if devices == [""]:
+            raise RuntimeError("--gpus needs CUDA_VISIBLE_DEVICES (set by Slurm's --gres=gpu)")
+        pool_kw = {"initializer": _pin_gpu, "initargs": (mp.Value("i", 0), devices)}
+    with mp.Pool(workers, **pool_kw) as pool, out.open("a") as f:
         for i, res in enumerate(pool.imap_unordered(_work, [(t, fit_kwargs) for t in todo]), 1):
             res.pop("grid", None)
             f.write(json.dumps(res) + "\n")
             f.flush()
             print(f"{i}/{len(todo)} {res.get('model', '-')} {res.get('optimizer', '-')} "
-                  f"{res['loss']} lr={res.get('lr')} seed={res['seed']} "
+                  f"{res['loss']} lr={res.get('lr')} lam={res.get('turnover_lambda')} seed={res['seed']} "
                   f"{res.get('status', 'ok')} {res.get('seconds', '')}s, {time.time() - t0:.0f}s",
                   flush=True)
 
@@ -156,6 +171,8 @@ def main():
     ap.add_argument("--phase", choices=["tune", "seeds", "all"], default="all")
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--gpus", action="store_true",
+                    help="spread workers over the GPUs in CUDA_VISIBLE_DEVICES")
     args = ap.parse_args()
     cfg = json.loads(Path(args.config).read_text())
     out_dir = RESULTS_DIR / cfg["name"]
@@ -164,12 +181,14 @@ def main():
     forecast_dir = str(out_dir / "forecasts")
     fit_kwargs = cfg.get("fit", {})
     if args.phase in ("tune", "all"):
-        run_tasks(list(tune_tasks(cfg, forecast_dir)), out_dir / "tune.jsonl", args.workers, fit_kwargs)
+        run_tasks(list(tune_tasks(cfg, forecast_dir)), out_dir / "tune.jsonl", args.workers,
+                  fit_kwargs, args.gpus)
     if args.phase in ("seeds", "all"):
         tune, out = read(out_dir / "tune.jsonl"), out_dir / "seeds.jsonl"
         for _ in range(MAX_FALLBACKS + 1):  # refit until every chosen point trains at every seed
             n = len(read(out))
-            run_tasks(list(seed_tasks(cfg, tune, forecast_dir, read(out))), out, args.workers, fit_kwargs)
+            run_tasks(list(seed_tasks(cfg, tune, forecast_dir, read(out))), out, args.workers,
+                      fit_kwargs, args.gpus)
             if len(read(out)) == n:
                 break
 

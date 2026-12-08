@@ -6,8 +6,10 @@ matrices). Weight decay is L2 (coupled) for SGD and SGD with momentum, as torch.
 implements it, and decoupled for AdamW and Muon.
 
 Muon (Jordan et al. 2024) is not in torch 2.6, so it is implemented here. It updates every
-2-D weight matrix with the orthogonalized (Newton-Schulz) momentum; biases go to AdamW at a
-fixed learning rate AUX_LR, the usual split. For a 1 x p matrix (the linear model, and the
+weight matrix with the orthogonalized (Newton-Schulz) momentum; biases go to AdamW at a
+fixed learning rate AUX_LR, the usual split. A convolution kernel (out x in x width) is
+treated as the out x (in * width) matrix, as in the reference implementation, and an
+LSTM's stacked gate matrices as one matrix. For a 1 x p matrix (the linear model, and the
 MLP's output layer) the orthogonalized update is the momentum divided by its norm, so on
 the linear model Muon is normalized SGD with Nesterov momentum.
 """
@@ -33,8 +35,9 @@ def newton_schulz(G, steps=5):
 
 
 class Muon(torch.optim.Optimizer):
-    """Muon for 2-D parameters: Nesterov momentum, orthogonalized, scaled by
-    sqrt(max(1, rows / cols)), with decoupled weight decay."""
+    """Muon for matrix parameters (2-D, or higher-D flattened to rows x rest): Nesterov
+    momentum, orthogonalized, scaled by sqrt(max(1, rows / cols)), with decoupled weight
+    decay."""
 
     def __init__(self, params, lr, momentum=0.95, weight_decay=0.0, ns_steps=5):
         super().__init__(params, dict(lr=lr, momentum=momentum, weight_decay=weight_decay,
@@ -49,10 +52,11 @@ class Muon(torch.optim.Optimizer):
                     continue
                 buf = self.state[p].setdefault("momentum_buffer", torch.zeros_like(p))
                 buf.mul_(mu).add_(p.grad)
-                o = newton_schulz(p.grad + mu * buf, group["ns_steps"])
-                o *= max(1.0, p.shape[0] / p.shape[1]) ** 0.5
+                g = (p.grad + mu * buf).reshape(p.shape[0], -1)
+                o = newton_schulz(g, group["ns_steps"])
+                o *= max(1.0, g.shape[0] / g.shape[1]) ** 0.5
                 p.mul_(1 - lr * group["weight_decay"])
-                p.add_(o, alpha=-lr)
+                p.add_(o.view_as(p), alpha=-lr)
 
 
 class _Joint:
@@ -79,8 +83,8 @@ def make_optimizer(name, model, lr, weight_decay=0.0):
     if name == "adamw":
         return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
     if name == "muon":
-        mats = [p for p in params if p.ndim == 2]
-        rest = [p for p in params if p.ndim != 2]
+        mats = [p for p in params if p.ndim >= 2]
+        rest = [p for p in params if p.ndim < 2]
         return _Joint(Muon(mats, lr=lr, weight_decay=weight_decay),
                       torch.optim.AdamW(rest, lr=AUX_LR, weight_decay=0.0))
     raise ValueError(f"unknown optimizer {name!r}")

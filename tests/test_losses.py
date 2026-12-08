@@ -232,3 +232,17 @@ def test_pairwise_brute_force_and_invariances():
     assert torch.isfinite(g).all() and (g[~m] == 0).all()
     torch.testing.assert_close(g, finite_diff(f, s_hat), atol=1e-8, rtol=1e-6)
     assert f(log_v) < f(-log_v)  # the true ordering beats the reversed one
+
+
+def test_turnover_penalty_ignores_daily_shift_and_scale_and_is_zero_when_static():
+    torch.manual_seed(0)
+    s = torch.randn(6, 20, dtype=torch.float64)
+    m = torch.rand(6, 20) > 0.2
+    p = losses.turnover_penalty(s, m)
+    shifted = s * torch.rand(6, 1, dtype=torch.float64).add(0.5) + torch.randn(6, 1, dtype=torch.float64)
+    assert torch.isclose(losses.turnover_penalty(shifted, m), p)
+    static = s[:1].expand(6, 20)
+    assert losses.turnover_penalty(static, torch.ones(6, 20, dtype=torch.bool)) < 1e-12
+    s.requires_grad_(True)
+    losses.turnover_penalty(s, m).backward()
+    assert torch.isfinite(s.grad).all()

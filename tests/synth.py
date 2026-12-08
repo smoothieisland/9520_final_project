@@ -8,7 +8,7 @@ BOUNDS = ((0, 180), (180, 240), (240, 300))
 LAGS, H = 10, 3
 
 
-def make_panel(T=300, N=12, h=H, seed=0):
+def make_panel(T=300, N=12, h=H, seed=0, lags=LAGS):
     """(VolData, raw v): persistent log variance around stock-specific levels, plus a
     stock that joins late, one that leaves, a missing day, and a negative variance."""
     rng = np.random.default_rng(seed)
@@ -24,7 +24,7 @@ def make_panel(T=300, N=12, h=H, seed=0):
     v[100, 2] = np.nan   # a missing day
     v[30, 3] = -0.01     # a negative Garman-Klass value
     ret[np.isnan(v)] = np.nan
-    return panel.VolData(v, ret, h, bounds=BOUNDS, lags=LAGS, clip=1.0), v
+    return panel.VolData(v, ret, h, bounds=BOUNDS, lags=lags, clip=1.0), v
 
 
 def random_corr(n, seed=0):
