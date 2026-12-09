@@ -1,45 +1,18 @@
 {
- "git_commit": "a4d40af4b1642997a57e57a0845569d30afe66fa",
- "run_date": "2026-10-30T19:00:19+00:00",
- "k_rule": "k = round(n_t / 5), halves rounded up",
- "costs_bps": [
-  0,
-  5,
-  10,
-  20
- ],
- "variance_floor": 1e-08,
- "rows_at_floor": {
-  "ewma": {
-   "pred": 0,
-   "realized": 0
-  },
-  "har": {
-   "pred": 0,
-   "realized": 0
-  },
-  "ols": {
-   "pred": 0,
-   "realized": 0
-  },
-  "oracle": {
-   "pred": 0,
-   "realized": 0
-  },
-  "ridge": {
-   "pred": 0,
-   "realized": 0
-  },
-  "rolling_mean": {
-   "pred": 0,
-   "realized": 0
-  }
+ "git_commit": "f284bb1a1545b174b2dfeed048d714882588f832",
+ "run_date": "2026-12-09T00:59:31+00:00",
+ "k": 100,
+ "regret_units": "annualized volatility, c = exp(y_log / 2) (topk: mean c; invvar: sqrt(sum w^2 c^2))",
+ "costs_bps": {
+  "main": 10,
+  "extra": 20
  },
- "test_days": 1157,
  "test_period": [
   "2020-05-21",
   "2024-12-24"
  ],
+ "test_days": 1157,
+ "test_rows": 564795,
  "stocks_per_day": {
   "min": 375,
   "median": 494.0,
@@ -47,12 +20,158 @@
  },
  "timing": "weights formed at the close of day t-1 from data through t-1; earn ret on day t",
  "sharpe": "no risk-free rate",
+ "turnover": "first test day (from cash) excluded from the mean; its build (0.5) is charged",
+ "net_sharpe": "annualized mean net return / annualized std of gross returns",
+ "calibration": "a + b * pred fit on val in log variance (each split's own scaler)",
  "prediction_files": [
   "ewma",
   "har",
+  "hindsight",
+  "mean_22",
   "ols",
-  "oracle",
+  "persistence",
   "ridge",
   "rolling_mean"
- ]
+ ],
+ "acceptance_check": {
+  "ols_vs_ols": {
+   "raw_nmse": {
+    "ours": 0.5758349937584479,
+    "grid": 0.5758,
+    "match": true
+   },
+   "calibrated_nmse": {
+    "ours": 0.5754479307789282,
+    "grid": 0.575,
+    "match": true
+   },
+   "rank_corr": {
+    "ours": 0.6007882406181831,
+    "grid": 0.601,
+    "match": true
+   },
+   "normalized_regret": {
+    "ours": 0.3785581480076638,
+    "grid": 0.379,
+    "match": true
+   },
+   "turnover": {
+    "ours": 0.2152275528334123,
+    "grid": 0.215,
+    "match": true
+   },
+   "ann_vol_pct": {
+    "ours": 12.584261443964628,
+    "grid": 12.58,
+    "match": true
+   },
+   "annual_cost_pct": {
+    "ours": 5.42373433140199,
+    "grid": 5.43,
+    "match": false
+   },
+   "sharpe": {
+    "ours": 1.1362156940009145,
+    "grid": 1.14,
+    "match": true
+   },
+   "net_sharpe_10bps": {
+    "ours": 0.70472936225312,
+    "grid": 0.7,
+    "match": true
+   }
+  },
+  "har_vs_har": {
+   "raw_nmse": {
+    "ours": 0.5922893660104358,
+    "grid": 0.5923,
+    "match": true
+   },
+   "calibrated_nmse": {
+    "ours": 0.5952188040525901,
+    "grid": 0.595,
+    "match": true
+   },
+   "rank_corr": {
+    "ours": 0.5870623674994534,
+    "grid": 0.587,
+    "match": true
+   },
+   "normalized_regret": {
+    "ours": 0.39097662025090896,
+    "grid": 0.391,
+    "match": true
+   },
+   "turnover": {
+    "ours": 0.2570297365655508,
+    "grid": 0.257,
+    "match": true
+   },
+   "ann_vol_pct": {
+    "ours": 12.606150526315629,
+    "grid": 12.61,
+    "match": true
+   },
+   "annual_cost_pct": {
+    "ours": 6.47714936145188,
+    "grid": 6.48,
+    "match": true
+   },
+   "sharpe": {
+    "ours": 1.1531150648169441,
+    "grid": 1.15,
+    "match": true
+   },
+   "net_sharpe_10bps": {
+    "ours": 0.6388866051727915,
+    "grid": 0.64,
+    "match": true
+   }
+  },
+  "persistence_vs_trailing": {
+   "calibrated_nmse": {
+    "ours": 0.7217369295084186,
+    "grid": 0.722,
+    "match": true
+   },
+   "rank_corr": {
+    "ours": 0.46506248809420475,
+    "grid": 0.465,
+    "match": true
+   },
+   "normalized_regret": {
+    "ours": 0.49987735728640414,
+    "grid": 0.5,
+    "match": true
+   },
+   "turnover": {
+    "ours": 0.6108199450594612,
+    "grid": 0.611,
+    "match": true
+   },
+   "ann_vol_pct": {
+    "ours": 13.473496535819049,
+    "grid": 13.47,
+    "match": true
+   },
+   "annual_cost_pct": {
+    "ours": 15.392662615498423,
+    "grid": 15.39,
+    "match": true
+   },
+   "sharpe": {
+    "ours": 1.0963958377028264,
+    "grid": 1.1,
+    "match": true
+   },
+   "net_sharpe_10bps": {
+    "ours": -0.04586510877516985,
+    "grid": -0.05,
+    "match": true
+   }
+  },
+  "ols_pass": false,
+  "har_pass": true,
+  "persistence_pass": true
+ }
 }
