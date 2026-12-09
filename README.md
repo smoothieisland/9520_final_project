@@ -146,7 +146,9 @@ Notes:
   lambda = 1 weighs the penalty equal to the loss for OLS on validation. Batches are blocks of
   32 consecutive days so the penalty sees day pairs; lambda* per cell maximizes the mean
   validation net Sharpe over seeds; lambda = 0 is the control.
-- The 2025 results (`results/test2025_*`) are not in this repository.
+- The 2025 results are summarized in `results/test2025_tables/` (filtered and unfiltered
+  test, with 21-day block-bootstrap intervals; `summary.md`); the per-run sweep records are
+  not in this repository.
 
 ## Running experiments
 
