@@ -63,9 +63,114 @@ figures/                 PNG figures
 tests/                   checks for every module above
 ```
 
+## Experiment grids in the report and presentation
+
+Every number in the report and presentation comes from the grids below. Settings shared by
+all of them:
+
+| Setting | Value |
+|---|---|
+| Data | CRSP S&P 500 daily, index members only (`crsp.msp500list`), Garman-Klass variance |
+| Input | the stock's last 100 days of log variance, z-scored per lag with training statistics |
+| Target | next day's log variance (h = 1) |
+| Decision | each day, hold the 100 stocks with the lowest forecast, equal weight |
+| Costs | 10 bps per unit of one-way turnover (net Sharpe) |
+| Splits, main grid | the paper's first walk-forward fold: train 2000-2014, validation 2015-2019, test 2020-2024 (1,257-day blocks) |
+| Splits, 2025 | train through 2022, validation 2023-2024, test 2025 |
+| Training | batches of 32 whole days, at most 50 epochs, early stopping with patience 5 |
+| Epoch and hyperparameter selection | each loss's own validation loss (turnover penalty: validation net Sharpe) |
+| Tuning protocol | every grid point at seed 0; the best point per cell is refit at the other seeds |
+
+### Grids
+
+| Grid | Config | Models | Optimizers | Losses | Seeds | Runs | Where |
+|---|---|---|---|---|---|---|---|
+| Main, linear and MLP | `grid_paper_fixed.json` | linear, MLP | SGD, SGD + momentum, AdamW, Muon | MSE, QLIKE, pairwise, SPO+ | 0-4 | 160 | report Results; slides RQ1-RQ2 |
+| Main, CNN | `grid_paper_seq_cnn.json` | CNN | same 4 | same 4 | 0-4 | 80 (+128 tuning fits) | same |
+| Main, LSTM | `grid_paper_seq_lstm.json` | LSTM | same 4 | same 4 | 0-4 | 80 (+128 tuning fits) | same |
+| Tuning source for linear and MLP | `grid.json` | linear, MLP | same 4 | same 4 | 0 (tuning) | 496 tuning fits | hyperparameters only |
+| Turnover penalty | `turnover_penalty.json` (+ `_lq`) | linear, MLP | AdamW | same 4 | 0-4 | 400 (10 lambdas) | report Results (turnover penalty); slides RQ3 |
+| 2025, small models | `test2025_small.json` | linear, MLP + 7 baselines | AdamW | same 4 | 0-2 | 24 + tuning | report Results and App. "Full 2025 Results"; slides RQ4 |
+| 2025, zero-shot | `test2025_zeroshot.json` | Chronos-Bolt Small, TTM r2.1, TimesFM 1.0 | none | none | 0 | 4 | same |
+| 2025, fine-tuned | `test2025_{chronos,ttm,timesfm}.json` | one pretrained model each | AdamW | same 4 | 0-2 | 12 each + tuning | same |
+
+The main grid is 4 models x 4 optimizers x 4 losses x 5 seeds = 320 runs, of which 313 are
+reported: the linear-SGD-QLIKE cell (still improving at the epoch limit) and two LSTM runs
+that stopped after 1-2 epochs (AdamW-MSE seed 4, SGD-SPO+ seed 3) are excluded
+(`checkpoint_figures.py --exclude`). Baselines in every main-grid analysis: OLS, HAR, and
+trailing volatility. The 2025 grids add 22- and 100-day rolling means, EWMA, and ridge, and
+the zero-shot grid also runs Chronos-Bolt on raw rather than log variance.
+
+### Models
+
+| Model | Architecture | Precision |
+|---|---|---|
+| Linear | one weight per lag plus a bias, shared across stocks | float64, CPU |
+| MLP | 100 -> 32 -> 32 -> 1, ReLU, shared across stocks | float64, CPU |
+| CNN | the paper's: Conv1d 64, 128, 256 channels (kernel 8, padding 1, ReLU), average-pooled to 16 positions, 512 -> 256 ReLU head | float32, GPU |
+| LSTM | the paper's: two stacked LSTMs of 256 units, last hidden state, 512 -> 256 ReLU head; orthogonal recurrent, Xavier input weights, forget-gate bias 1 | float32, GPU |
+| Chronos-Bolt Small, TTM r2.1, TimesFM 1.0 | pretrained; all weights fine-tuned; median or point forecast of the next day | float32, GPU |
+
+The linear model, MLP, CNN, and LSTM map their raw output to mean + std x output of the
+training target, the same fixed rescaling for every loss. Optimizer settings: SGD + momentum
+uses momentum 0.9; Muon uses momentum 0.95 and 5 Newton-Schulz steps, with AdamW for biases;
+weight decay is L2 for the two SGD variants and decoupled for AdamW and Muon.
+
+### Hyperparameter search scopes
+
+Learning rate x weight decay, searched at seed 0 for each model-optimizer-loss cell:
+
+| Grid | Optimizer | Learning rates | Weight decay |
+|---|---|---|---|
+| Linear, MLP (`grid.json`; reused by `grid_paper_fixed.json`) | SGD | 1e-4, 3e-4, 1e-3, 3e-3, 0.01, 0.03, 0.1, 1, 10 | 0, 1e-4 |
+| | SGD + momentum | 1e-4, 3e-4, 1e-3, 3e-3, 0.01, 0.03, 0.1, 1, 10 | 0, 1e-4 |
+| | AdamW | 1e-4, 3e-4, 1e-3, 3e-3, 0.01, 0.03 | 0, 0.01 |
+| | Muon | 1e-4, 3e-4, 1e-3, 3e-3, 0.01, 0.03, 0.1 | 0, 0.01 |
+| CNN, LSTM (`grid_paper_seq_*.json`) | SGD | 3e-3, 0.03, 0.1, 1 | 0, 1e-4 |
+| | SGD + momentum | 1e-3, 0.01, 0.03, 0.1 | 0, 1e-4 |
+| | AdamW | 1e-4, 3e-4, 1e-3, 3e-3 | 0, 0.01 |
+| | Muon | 1e-4, 3e-4, 1e-3, 3e-3 | 0, 0.01 |
+| Turnover penalty | AdamW | each cell's choice from the main grid (linear-QLIKE: 0.01) | each cell's choice |
+| 2025, linear and MLP | AdamW | 1e-4, 3e-4, 1e-3, 3e-3, 0.01, 0.03 | 0, 0.01 |
+| 2025, Chronos-Bolt and TimesFM | AdamW | 1e-5, 3e-5, 1e-4 | 0.01 |
+| 2025, TTM | AdamW | 1e-5, 3e-5, 1e-4, 3e-4, 1e-3 | 0.01 |
+
+Notes:
+
+- The linear and MLP hyperparameters were chosen on `grid.json`, which uses our own
+  preprocessing (winsorized, no row filter), and reused on the paper's pipeline without
+  retuning (`"reuse_from": "grid"`). The CNN and LSTM were tuned on the paper's pipeline.
+- A fit that diverges is skipped and the next-best point is used (CNN/LSTM tuning: 13 fits
+  at the largest SGD and SGD + momentum learning rates).
+- Turnover penalty: lambda in {0, 0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100}, scaled so that
+  lambda = 1 weighs the penalty equal to the loss for OLS on validation. Batches are blocks of
+  32 consecutive days so the penalty sees day pairs; lambda* per cell maximizes the mean
+  validation net Sharpe over seeds; lambda = 0 is the control.
+- The 2025 results (`results/test2025_*`) are not in this repository.
+
 ## Running experiments
 
-Build `data/processed/` once (`python src/volatility.py`), then:
+Build `data/processed/` once (`python src/volatility.py`), then the main grid:
+
+```
+sbatch slurm/grid.sbatch                          # configs/grid.json: tuning for linear and MLP
+sbatch slurm/paper_cache.sbatch                   # data/processed/paper_panel_h1.npz (~20 GB RAM)
+CONFIG=configs/grid_paper_fixed.json sbatch slurm/grid.sbatch          # linear, MLP (hyperparameters from grid)
+CONFIG=configs/grid_paper_seq_cnn.json sbatch slurm/grid_gpu.sbatch    # CNN, on GPUs
+sbatch slurm/grid_gpu.sbatch                                           # LSTM (configs/grid_paper_seq_lstm.json)
+python src/grid_analysis.py grid_paper_fixed      # tables -> results/<name>/tables, figures -> figures/<name>
+python src/checkpoint_figures.py grid_paper_fixed grid_paper_seq_cnn grid_paper_seq_lstm   # pooled 313 runs
+```
+
+The paper's pipeline (`src/normalization_and_splits.py`, see "Replication of Cortesi et
+al." below) keeps windows inside each split, drops rows with any lag or target outside the
+training 0.1/99.9 percentiles (also on test, as in the paper), and scales log v per lag.
+Runs also report the paper's portfolio (`test_paper_q1_*`: equal-weight bottom quintile,
+turnover without drift). Sweeps resume where they stopped. Test forecasts are saved to
+`results/<name>/forecasts/` (gitignored); without them, `grid_analysis.py` rebuilds every
+table from `tune.jsonl`, `seeds.jsonl`, and the committed `disagreement.npz`.
+
+### Early exploratory grids (not in the report)
 
 ```
 python src/panel.py --h 21                       # split dates, eligibility, correlations
@@ -75,44 +180,11 @@ python src/run_sweep.py configs/core.json --workers 3
 python src/plots.py core
 ```
 
-`configs/core.json` is the plan's core grid (h = 21, 5, 1; both rules; three losses x 5
-seeds plus three baselines; training share 1, 0.5, 0.25). Sweeps resume where they
-stopped. On this node's slice (4 CPUs, 10 GB) use at most 3 workers: each holds about
-0.5 GB of panel data.
-
-### Main grid
-
-```
-sbatch slurm/grid.sbatch                          # configs/grid.json: 448 tuning fits + 128 seed refits
-python src/grid_analysis.py grid                  # tables -> results/grid/tables, figures -> figures/grid
-```
-
-Next-day target, equal-weight bottom 100, models {linear, MLP} x optimizers {SGD, SGD +
-momentum, AdamW, Muon} x losses {MSE, QLIKE, pairwise, SPO+} x seeds 0-4. Each cell's
-learning rate and weight decay are chosen at seed 0 by the loss's own validation loss and
-reused for seeds 1-4. Test forecasts are saved to results/grid/forecasts/ (gitignored).
-
-### Main grid on the paper's pipeline (the report's results)
-
-```
-sbatch slurm/paper_cache.sbatch                   # data/processed/paper_panel_h1.npz (~20 GB RAM)
-CONFIG=configs/grid_paper_fixed.json sbatch slurm/grid.sbatch          # linear, MLP (hyperparameters from grid)
-CONFIG=configs/grid_paper_seq_cnn.json sbatch slurm/grid_gpu.sbatch    # CNN, on GPUs
-sbatch slurm/grid_gpu.sbatch                                           # LSTM (configs/grid_paper_seq_lstm.json)
-python src/grid_analysis.py grid_paper_fixed
-python src/checkpoint_figures.py grid_paper_fixed grid_paper_seq_cnn grid_paper_seq_lstm
-```
-
-Same grid, but the data come from `src/normalization_and_splits.py` (see "Replication of
-Cortesi et al." below): windows stay inside each split, rows with any lag or target outside
-the training 0.1/99.9 percentiles are dropped (also on test, as in the paper), and features
-are log v scaled per lag. Runs also report the paper's portfolio (`test_paper_q1_*`:
-equal-weight bottom quintile, turnover without drift). The report pools the three grids:
-320 runs, of which 313 are reported (the non-converged linear-SGD-QLIKE cell and two
-diverged runs are excluded; `checkpoint_figures.py --exclude`).
-
-Without the saved forecasts (gitignored), `grid_analysis.py` rebuilds every table from
-`tune.jsonl`, `seeds.jsonl`, and the committed `disagreement.npz`.
+`configs/core.json` is the original plan's grid, before the project moved to the paper's
+setup: h = 21, 5, 1; bottom-50 and minimum-variance rules; MSE, ListMLE, and SPO+ x 5 seeds
+plus three baselines; training share 1, 0.5, 0.25; MLP with AdamW only, lr in {1e-3, 3e-3}
+x weight decay in {1e-5, 1e-3}; at most 100 epochs, patience 10. On a 4-CPU,
+10 GB slice use at most 3 workers: each holds about 0.5 GB of panel data.
 
 ### Turnover penalty
 
@@ -222,9 +294,9 @@ access.
 - **Strides.** Targets of neighboring days overlap (h = 21), so training and validation use
   every 5th day in `core.json`; test metrics use every test day, and the backtest
   rebalances every h days.
-- **Validation selection.** Epochs (early stopping, patience 10, at most 100) and the
-  hyperparameter grid (lr x weight decay) are chosen by each loss's own validation loss
-  (`train.SELECT_BY`); for min-var the validation loss uses the validation correlation.
+- **Validation selection.** Epochs (early stopping) and the hyperparameter grid (lr x weight
+  decay) are chosen by each loss's own validation loss (`train.SELECT_BY`); for min-var the
+  validation loss uses the validation correlation.
   On the earlier FF25 study, selecting by validation realized utility stopped MVO training
   after 2-3 epochs because it was too noisy to rank epochs.
 - **QP solver.** `qp.py` solves all days at once with an active-set method and
