@@ -1,0 +1,16 @@
+{
+ "method": "persistence",
+ "y_scaler": {
+  "val": {
+   "mean": -3.097787426429256,
+   "std": 1.146019728571298,
+   "fit_on": "train"
+  },
+  "test": {
+   "mean": -3.097787426429256,
+   "std": 1.146019728571298,
+   "fit_on": "train"
+  }
+ },
+ "test_predicted_from": "train fit"
+}
