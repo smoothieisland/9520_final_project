@@ -1,0 +1,13 @@
+{
+ "git_commit": "cd2c834ef6beef1c26949a39b5ee6830696cfac0",
+ "sweeps": [
+  "test2025_small",
+  "test2025_zeroshot",
+  "test2025_chronos",
+  "test2025_ttm",
+  "test2025_timesfm"
+ ],
+ "k": 100,
+ "draws": 10000,
+ "block": 21
+}
